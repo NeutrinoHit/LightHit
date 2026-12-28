@@ -81,18 +81,19 @@ EXPONENTS = np.array([(i, j, n - i - j) for n in range(4) for i in range(n, -1, 
 
 
 @njit(cache=True, inline='always')
-def add_narrow_moments(row: np.ndarray, w0: float, w2: float, x: float, z: float,
+def add_narrow_moments(row: np.ndarray, fields: tuple, w0: float, w2: float, x: float, z: float,
                        polynomial: np.ndarray) -> None:
     r"""Add :math:`w\,v_m` of both fields for an OM axis with :math:`l_x = x`, :math:`l_z = z`.
 
     :math:`v_m` are the ten coefficients of step 1 of the module docstring
-    with :math:`y^2 = \max(0, 1 - x^2 - z^2)`; field 0 goes to ``row[0:10]``,
-    field 2 to ``row[20:30]``.
+    with :math:`y^2 = \max(0, 1 - x^2 - z^2)`.
 
     Parameters
     ----------
-    row : (40,) array
+    row : array
         Sums of a group, changed in place.
+    fields : tuple of int
+        First column of field 0 and of field 2; each field takes ten.
     w0, w2 : float
         Light of the two fields.
     x, z : float
@@ -110,8 +111,8 @@ def add_narrow_moments(row: np.ndarray, w0: float, w2: float, x: float, z: float
     An acceptance :math:`A = c` and the OM axis along the pencil count
     :math:`\langle u_z\rangle`:
 
-    >>> row = np.zeros(40)
-    >>> add_narrow_moments(row=row, w0=1.0, w2=0.0, x=0.0, z=1.0,
+    >>> row = np.zeros(20)
+    >>> add_narrow_moments(row=row, fields=(0, 10), w0=1.0, w2=0.0, x=0.0, z=1.0,
     ...     polynomial=np.array([0.0, 1.0, 0.0, 0.0]))
     >>> row[:10].tolist()
     [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -128,7 +129,7 @@ def add_narrow_moments(row: np.ndarray, w0: float, w2: float, x: float, z: float
     v7 = 3 * a3 * z * (x * x - y2)
     v8 = 3 * a3 * x * (z * z - y2)
     v9 = a3 * (z * z * z - 3 * z * y2)
-    for first, light in ((0, w0), (20, w2)):
+    for first, light in ((fields[0], w0), (fields[1], w2)):
         row[first] += light * v0
         row[first + 1] += light * v1
         row[first + 2] += light * v2
@@ -283,14 +284,16 @@ def rotate_weights_into(out: np.ndarray, raw: np.ndarray, rotation: np.ndarray, 
 
 
 @njit(cache=True, inline='always')
-def add_look_monomials(row: np.ndarray, w0: float, w2: float, lx: float, ly: float, lz: float,
+def add_look_monomials(row: np.ndarray, fields: tuple, w0: float, w2: float, lx: float, ly: float, lz: float,
                        powers: np.ndarray, monomials: int) -> None:
-    r"""Add :math:`w\,l_x^i l_y^j l_z^k` of both fields (step 2): field 0 to ``row[0:20]``, field 2 to ``row[20:40]``.
+    r"""Add :math:`w\,l_x^i l_y^j l_z^k` of both fields to the sums of a group (step 2).
 
     Parameters
     ----------
-    row : (40,) array
+    row : array
         Sums of a group, changed in place.
+    fields : tuple of int
+        First column of field 0 and of field 2; each field takes ``monomials``.
     w0, w2 : float
         Light of the two fields.
     lx, ly, lz : float
@@ -306,8 +309,8 @@ def add_look_monomials(row: np.ndarray, w0: float, w2: float, lx: float, ly: flo
 
     Example
     -------
-    >>> row = np.zeros(40)
-    >>> add_look_monomials(row=row, w0=2.0, w2=0.0, lx=0.6, ly=0.0, lz=0.8, powers=np.empty((3, 4)),
+    >>> row = np.zeros(20)
+    >>> add_look_monomials(row=row, fields=(0, 10), w0=2.0, w2=0.0, lx=0.6, ly=0.0, lz=0.8, powers=np.empty((3, 4)),
     ...     monomials=10)
     >>> row[:4].round(6).tolist()
     [2.0, 1.2, 0.0, 1.6]
@@ -321,5 +324,5 @@ def add_look_monomials(row: np.ndarray, w0: float, w2: float, lx: float, ly: flo
     for m in range(monomials):
         exponent = EXPONENTS[m]
         factor = powers[0, exponent[0]] * powers[1, exponent[1]] * powers[2, exponent[2]]
-        row[m] += w0 * factor
-        row[20 + m] += w2 * factor
+        row[fields[0] + m] += w0 * factor
+        row[fields[1] + m] += w2 * factor

@@ -255,6 +255,10 @@ classDiagram
   }
   CellSums --> CellFrame
   CellSums --> CellLevel
+  class KeyTable {
+    slots : np.ndarray
+    keys : np.ndarray
+  }
 ```
 
 ## Calls
@@ -342,6 +346,7 @@ flowchart LR
     emission_cells_step_coordinates[step_coordinates]
     emission_cells_cell_keys[cell_keys]
     emission_cells_assign_cells[assign_cells]
+    emission_cells__keys_of_block[_keys_of_block]
     emission_cells_spread_moments[spread_moments]
     emission_cells_step_sum_columns[step_sum_columns]
     emission_cells_sums_by_cell[sums_by_cell]
@@ -354,6 +359,7 @@ flowchart LR
     emission_cells_cell_elements[cell_elements]
     emission_cells_merge[merge]
     emission_cells_cell_sums[cell_sums]
+    emission_cells__coordinates_of_sums[_coordinates_of_sums]
     emission_cells_merge_sums[merge_sums]
   end
   subgraph cell_numbering [cell_numbering]
@@ -361,25 +367,46 @@ flowchart LR
     cell_numbering__first_seen_in_block[_first_seen_in_block]
     cell_numbering_packed_columns[packed_columns]
     cell_numbering_cell_index[cell_index]
-    cell_numbering_cell_order_of_appearance[cell_order_of_appearance]
+    cell_numbering_order_of_appearance[order_of_appearance]
+    cell_numbering__table_with_room[_table_with_room]
+    cell_numbering__hash_of[_hash_of]
+    cell_numbering__same_key[_same_key]
+    cell_numbering__place_again[_place_again]
+    cell_numbering__add_keys[_add_keys]
   end
   _jit_njit([_jit.njit])
+  _memory_map_in_order([_memory.map_in_order])
   g4_source_LightElements([g4_source.LightElements])
   g4_source_SourceContract([g4_source.SourceContract])
   hdf5_minimal_read_dataset([hdf5_minimal.read_dataset])
   phase_functions_angle_rule([phase_functions.angle_rule])
   sources_SpectralLightElements([sources.SpectralLightElements])
   vmf_kappa_of_spread([vmf.kappa_of_spread])
+  cell_numbering__add_keys --> _jit_njit
+  cell_numbering__add_keys --> cell_numbering__hash_of
+  cell_numbering__add_keys --> cell_numbering__same_key
   cell_numbering__first_seen_in_block --> _jit_njit
+  cell_numbering__first_seen_in_block --> cell_numbering__hash_of
+  cell_numbering__first_seen_in_block --> cell_numbering__same_key
+  cell_numbering__hash_of --> _jit_njit
+  cell_numbering__place_again --> _jit_njit
+  cell_numbering__place_again --> cell_numbering__hash_of
+  cell_numbering__same_key --> _jit_njit
+  cell_numbering__table_with_room --> cell_numbering__place_again
   cell_numbering_cell_index --> cell_numbering_first_seen
   cell_numbering_cell_index --> cell_numbering_packed_columns
-  cell_numbering_cell_order_of_appearance --> cell_numbering_first_seen
   cell_numbering_first_seen --> cell_numbering__first_seen_in_block
+  cell_numbering_order_of_appearance --> _memory_map_in_order
+  cell_numbering_order_of_appearance --> cell_numbering__add_keys
+  cell_numbering_order_of_appearance --> cell_numbering__first_seen_in_block
+  cell_numbering_order_of_appearance --> cell_numbering__table_with_room
   emission__NormalisedEmission_density --> emission__NormalisedEmission_brightness
   emission__NormalisedEmission_density --> emission_brightness_integral
   emission_brightness_integral --> phase_functions_angle_rule
   emission_cells_CellFrame_of --> emission_cells_frame_of_steps
   emission_cells_CellFrame_vectors --> emission_cells_transverse_basis
+  emission_cells__coordinates_of_sums --> emission_cells_cell_coordinates
+  emission_cells_assign_cells --> cell_numbering_order_of_appearance
   emission_cells_cell_elements --> sources_SpectralLightElements
   emission_cells_cell_sums --> cell_numbering_first_seen
   emission_cells_cell_sums --> emission_cells_CellFrame_of
@@ -400,8 +427,8 @@ flowchart LR
   emission_cells_merge --> emission_cells_step_sum_columns
   emission_cells_merge --> emission_cells_sums_by_cell
   emission_cells_merge --> emission_cells_tangent_moments_of_steps
+  emission_cells_merge_sums --> emission_cells__coordinates_of_sums
   emission_cells_merge_sums --> emission_cells_assign_cells
-  emission_cells_merge_sums --> emission_cells_cell_coordinates
   emission_cells_merge_sums --> emission_cells_cell_elements
   emission_cells_merge_sums --> emission_cells_cell_keys
   emission_cells_merge_sums --> emission_cells_cell_means

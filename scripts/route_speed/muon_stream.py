@@ -107,7 +107,7 @@ fam = light["cell_key"][0][:, 7]
 record["families"] = int(len(np.unique(fam)))
 record["soft_finest_cells"] = int(np.count_nonzero(fam == SOFT_FAMILY))
 began = time.perf_counter()
-sources = streamed_sources(plan, light, muons={0: (lean.particles, 1)} if MUON else None)
+sources = streamed_sources(plan, light, muons={0: (lean.particles, 1)} if MUON else None, release_cells=True)
 record["cells_s"] = time.perf_counter() - began
 record["elements"] = [len(s) for s in sources]
 streamed_components = components(sources)

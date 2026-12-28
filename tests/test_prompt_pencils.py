@@ -18,9 +18,9 @@ def test_nested_pencils_conserve_emission_at_every_parent(factor):
     elements = shower().elements
     cfg = PromptConfig(screen_refine_factor=factor)
     tree = pencils.compress_screen(elements, Segments.of_elements(elements), cfg)
-    roots = np.flatnonzero(tree['hierarchy_parent'] == pencils.ROOT_PARENT)
-    for root in roots:
-        child = slice(root+1, tree['next_node'][root])
+    roots = tree['parent_rows'][:-1]
+    for root, following in zip(roots, tree['parent_rows'][1:]):
+        child = slice(root+1, following)
         np.testing.assert_allclose(tree['w0'][child].sum(), tree['w0'][root], rtol=1e-12)
         np.testing.assert_allclose(tree['w2'][child].sum(), tree['w2'][root], rtol=1e-12)
     np.testing.assert_allclose(tree['w0'][roots].sum(), elements.coefficient0.sum(), rtol=1e-12)
@@ -30,7 +30,7 @@ def test_zero_emission_builds_an_empty_hierarchy():
     elements = shower().elements
     elements = replace(elements, coefficient0=np.zeros(len(elements)), coefficient2=np.zeros(len(elements)))
     tree = pencils.compress_screen(elements, Segments.of_elements(elements), PromptConfig())
-    assert not len(tree['w0']) and not len(tree['next_node'])
+    assert not len(tree['w0']) and tree['parent_rows'].tolist() == [0]
 
 
 def test_parent_face_requires_whole_child_pixels():
@@ -71,7 +71,7 @@ def test_compression_does_not_depend_on_its_cell_ranges(monkeypatch):
     # one cell per range at most: many ranges, run in parallel
     monkeypatch.setattr(pencils, "COMPRESS_RANGE_NODES", settings.ring_nodes)
     split = pencils.compress(elements, cone_cosine=segments.cone_cosine, config=settings)
-    for name in pencils.PENCIL_KEYS:
+    for name in pencils.PENCIL_COLUMNS:
         np.testing.assert_array_equal(split[name], whole[name])
     # a single table filled in element order gives the same pencils
     start = np.ascontiguousarray(elements.start_m, float)
@@ -94,6 +94,6 @@ def test_compression_does_not_depend_on_its_cell_ranges(monkeypatch):
         cell_m=settings.cell_m, face_pixels=settings.pixel_face, ring_nodes=settings.ring_nodes, a_step=a_step,
         origin_m=origin, dims=cells_per_axis, element=pieces.element, sub=pieces.sub, capacity=1 << 16)
     single = kernels.finish_pencils(binned.keys, binned.moments, np.argsort(binned.keys))
-    for name, field in pencils.PENCIL_KEYS.items():
-        np.testing.assert_array_equal(whole[name], getattr(single, field))
+    for name in pencils.PENCIL_COLUMNS:
+        np.testing.assert_array_equal(whole[name], getattr(single, name))
     assert np.sum(whole["w0"]) == pytest.approx(np.sum(elements.coefficient0), rel=1e-12)

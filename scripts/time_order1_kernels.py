@@ -23,7 +23,6 @@ from pathlib import Path
 
 import numpy as np
 
-from lighthit._prompt_numba import pencil_shape
 from lighthit._receiver_first_groups import CellGrid, GroupSource, WidthRule, source_pencils
 from lighthit._receiver_prompt_numba import SpectrumCharge, full_spectrum_screen
 from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
@@ -51,13 +50,11 @@ def main() -> None:
     names = notebook_namespace()
     atlas, pencils = names["atlas"], names["pencils"]
     rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
-    shape = pencil_shape(direction=pencils["direction"], major=pencils["major"],
-                         position_covariance=pencils["pos_cov"])
     grid = CellGrid(R=atlas.radius_m, speed_ref=float(np.max(atlas.tables["speed"])),
                     radial_log_step=config.merge_log_r, clock_step=CHARGE_ONLY_CLOCK_STEP_NS,
                     theta_min=config.merge_theta_min, log_theta_ratio=math.log1p(SCREEN_THETA_RATIO))
     source = GroupSource(
-        pencils=source_pencils(pencils, shape),
+        pencils=source_pencils(pencils),
         polynomial=np.pad(names["acceptance"], (0, 4 - len(names["acceptance"]))), grid=grid,
         width=WidthRule(nodes=rule.tangent, weights=rule.weighted_sec2,
                         covariance_tolerance=1 / config.smoothing_factor ** 2, radial_only=True))

@@ -42,7 +42,7 @@ def narrow_pencils(direction, *, time_ns=0.0):
     major /= np.linalg.norm(major, axis=1)[:, None]
     return dict(position=np.zeros((count, 3)), direction=direction, major=major, w0=np.ones(count),
                 w2=np.zeros(count), time=np.full(count, time_ns), var_major=np.zeros(count),
-                var_minor=np.zeros(count), pos_cov=np.zeros((count, 6)))
+                var_minor=np.zeros(count), shape=np.zeros((count, 4)))
 
 
 @pytest.fixture(scope="module")
@@ -268,7 +268,10 @@ def test_finish_pencils_matches_numpy_eigen_axes():
     position_mean = weight @ point / weight.sum()
     np.testing.assert_allclose(pencils.position[0], position_mean, rtol=1e-12)
     position_cov = np.cov(point.T, aweights=weight, bias=True)
-    np.testing.assert_allclose(pencils.position_covariance[0], [position_cov[a, b] for a, b in pairs], atol=1e-12)
+    major, minor = pencils.major[0], np.cross(pencils.direction[0], pencils.major[0])
+    expected = [major @ position_cov @ major, minor @ position_cov @ minor, major @ position_cov @ minor,
+                np.trace(position_cov)]
+    np.testing.assert_allclose(pencils.shape[0], expected, atol=1e-12)
 
 
 def test_pencil_shape_and_distance_match_numpy():
@@ -282,11 +285,10 @@ def test_pencil_shape_and_distance_match_numpy():
     packed = sigma[:, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]
     shape = pencil_shape(direction=direction, major=major, position_covariance=packed)
     minor = np.cross(direction, major)
-    np.testing.assert_allclose(shape[:, :3], minor, atol=1e-14)
-    np.testing.assert_allclose(shape[:, 3], np.einsum('pi,pij,pj->p', major, sigma, major), rtol=1e-12)
-    np.testing.assert_allclose(shape[:, 4], np.einsum('pi,pij,pj->p', minor, sigma, minor), rtol=1e-12)
-    np.testing.assert_allclose(shape[:, 5], np.einsum('pi,pij,pj->p', major, sigma, minor), atol=1e-12)
-    np.testing.assert_allclose(shape[:, 6], np.trace(sigma, axis1=1, axis2=2), rtol=1e-12)
+    np.testing.assert_allclose(shape[:, 0], np.einsum('pi,pij,pj->p', major, sigma, major), rtol=1e-12)
+    np.testing.assert_allclose(shape[:, 1], np.einsum('pi,pij,pj->p', minor, sigma, minor), rtol=1e-12)
+    np.testing.assert_allclose(shape[:, 2], np.einsum('pi,pij,pj->p', major, sigma, minor), atol=1e-12)
+    np.testing.assert_allclose(shape[:, 3], np.trace(sigma, axis1=1, axis2=2), rtol=1e-12)
 
     receivers = rng.normal(scale=3.0, size=(30, 3))
     start, length = rng.normal(size=(20, 3)), rng.uniform(0.1, 2.0, 20)
@@ -307,8 +309,8 @@ def test_narrow_moments_give_the_mean_acceptance_of_mirror_symmetric_arrivals():
     moments = np.stack([np.ones_like(x), x, z, x * x, x * z, z * z, x ** 3, x * x * z, x * z * z, z ** 3]).mean(1)
     acceptance = np.array([0.3, 0.5, 0.2, -0.05])
     for look in [np.array([0.3, 0.4, np.sqrt(0.75)]), np.array([0.0, 1.0, 0.0]), np.array([0.6, 0.0, -0.8])]:
-        row = np.zeros(40)
-        add_narrow_moments(row=row, w0=1.0, w2=0.0, x=look[0], z=look[2], polynomial=acceptance)
+        row = np.zeros(20)
+        add_narrow_moments(row=row, fields=(0, 10), w0=1.0, w2=0.0, x=look[0], z=look[2], polynomial=acceptance)
         expected = np.polynomial.polynomial.polyval(arrivals @ look, acceptance).mean()
         assert row[:10] @ moments == pytest.approx(expected, rel=1e-12)
 
@@ -341,15 +343,14 @@ def test_frame_spread_and_tilt_match_numpy_rotations():
         shape = pencil_shape(direction=s[None], major=major[None],
                              position_covariance=sigma[None, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]])[0]
         r, var_major, var_minor = 3.0, 1e-3, 4e-4
-        minor = shape[:3]
+        minor = np.cross(s, major)
         m = np.array([[var_major + major @ sigma @ major / r ** 2, major @ sigma @ minor / r ** 2],
                       [major @ sigma @ minor / r ** 2, var_minor + minor @ sigma @ minor / r ** 2]])
         y_axis = np.cross(s, x_axis)
         turn = np.array([[major @ x_axis, minor @ x_axis], [major @ y_axis, minor @ y_axis]])
         expected = turn @ m @ turn.T
-        spread = angular_spread(ax=major[0], ay=major[1], az=major[2], shape=shape, var_major=var_major,
-                                var_minor=var_minor, r=r, nx=x_axis[0], ny=x_axis[1], nz=x_axis[2],
-                                threshold=0.0)
+        spread = angular_spread(direction=s, major=major, shape=shape, var_major=var_major, var_minor=var_minor,
+                                r=r, nx=x_axis[0], ny=x_axis[1], nz=x_axis[2], threshold=0.0)
         assert spread.wide
         np.testing.assert_allclose([spread.cxx, spread.cyy, spread.cxy],
                                    [expected[0, 0], expected[1, 1], expected[0, 1]], rtol=1e-9, atol=1e-15)
@@ -570,7 +571,7 @@ def test_regroup_pools_the_clock_variance_of_nodes_and_windows():
     masses = rng.uniform(0.5, 1.5, count)
     grid = CellGrid(R=R, speed_ref=speed, radial_log_step=1.0, clock_step=100.0, theta_min=0.01,
                     log_theta_ratio=np.log1p(100.0))
-    cells = FilledTable(_empty_table(1), 0)
+    cells = FilledTable(_empty_table(expected=1, field_columns=10), 0)
     for p in range(count):  # every node comes from a group of its own
         node = GroupNodes(radii=radii[p:p + 1], angles=angles[p:p + 1], clocks=clocks[p:p + 1],
                           spreads=spreads[p:p + 1], moments=moments[p:p + 1], masses=masses[p:p + 1])

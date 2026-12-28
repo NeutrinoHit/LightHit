@@ -45,12 +45,10 @@ def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,thr
     from lighthit.receiver_prompt import FirstEntryPrompt
     from lighthit.prompt import Segments
     from lighthit.prompt_pencils import compress_screen
-    from lighthit._prompt_numba import pencil_shape
     tables=spectral_tables(kernel)
     source=replace(_source(),cone_model='frozen',reference_phase_index=float(np.mean(tables['phase_index'])))
     config=PromptConfig(pixel_face=4,ring_nodes=16,screen_pixel_face=2,screen_ring_nodes=16)
     pencils=compress_screen(source,Segments.of_elements(source),config)
-    pencils['_first_entry_shape']=pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
     if single_band:tables={key:value[:1] for key,value in tables.items()}
     backend=FirstEntryPrompt(kernel);positions=kernel.detector.positions_m;looks=-kernel.detector.orientations
     origins=np.array([.1,-.3]);polynomial=np.array([.3,.5,.2,-.05]);targets=np.array([1,0])
@@ -316,7 +314,7 @@ def test_the_screening_source_has_one_clock_cell_and_two_angles(kernel):
     from lighthit.receiver_prompt import CHARGE_ONLY_CLOCK_STEP_NS, SCREEN_THETA_RATIO, FirstEntryPrompt
     backend = FirstEntryPrompt(kernel)
     pencils = dict.fromkeys(['position', 'direction', 'w0', 'w2', 'time', 'major', 'var_major', 'var_minor',
-                             '_first_entry_shape'], np.zeros((1, 3)))
+                             'shape'], np.zeros((1, 3)))
     config = PromptConfig()
     source = backend.screening_source(pencils, np.ones(4), config)
     assert source.grid.clock_step == CHARGE_ONLY_CLOCK_STEP_NS and source.grid.last_arrival == np.inf
@@ -324,12 +322,12 @@ def test_the_screening_source_has_one_clock_cell_and_two_angles(kernel):
     assert source.grid.log_theta_ratio == np.log1p(SCREEN_THETA_RATIO)
     assert source.width.radial_only and source.width.covariance_tolerance == 1 / config.smoothing_factor ** 2
     assert tuple(source.radii) == tuple(backend.radius_range)
-    assert len(source.parents.parent) == 0 and source.shared.count == 0
+    assert len(source.parents.rows) == 0 and source.shared.count == 0
 
     # parents keep the smoothing of the settings; their time spread does not matter without bins
-    tree = dict(pencils, hierarchy_parent=np.array([-2]), next_node=np.array([1]), hierarchy_time_var=np.ones(1))
+    tree = dict(pencils, parent_rows=np.array([0, 1]), parent_time_var=np.ones(1))
     parents = backend.screening_source(tree, np.ones(4), config).parents
-    assert parents.parent.tolist() == [-2] and parents.smoothing == config.smoothing_factor
+    assert parents.rows.tolist() == [0, 1] and parents.smoothing == config.smoothing_factor
     assert len(parents.time_var) == 0
 
 

@@ -47,9 +47,13 @@ sink = LightSink(plan)
 sim = Simulation(Config(tau_decayer="pythia", center_m=vertex))
 event = sim.run(primaries, light=sink, components=[0] * 5 + [1],
                 decay_components=[None] * 5 + [2], tracks=False, particles="primaries")
-showers = streamed_showers(plan, event.light)
+showers = streamed_showers(plan, event.light, release_cells=True)
 response = transport([SourceComponent("shower", s) for s in showers])
 ```
+
+`release_cells=True` frees the finest cells of a component as soon as its elements
+are made: `event.light["cell_key"]` and `["cell_sums"]` then hold None. The light, the
+bins and the earliest arrivals stay. Without it the cells live as long as `event`.
 
 ## Steps
 
@@ -195,13 +199,7 @@ light beyond 300 m (at most 7e-4 pe, not computed), one OM is crossed by
 source points (order 1 leaves those out for it, order >=2 uses the near-field
 clamp, 0.0013 pe).
 
-Memory of the LightHit process on this event: about 18 GB before the route
-(the sink result and the cell cascade), then order 1 holds the groups of
-every OM in flight (`_receiver_first_groups.pencil_groups`, up to about 1 GB per
-OM near the shower): peak 69-72 GB with 64 threads (185-198 s), 31.5 GB with 8 threads (478 s)
-(single component, the hadronic cascade). `threads=` of `EventTransport` and
-`ShowerTransport` bounds it. The sink itself held 17 GB (43 million finest
-cells).
+The memory in this table is that of 2026-11-26. The next section has the present one.
 
 Two changes of 2026-11-26 found on this event apply to every route: the
 near-field clamp of order >=2 evaluates all near portions in one parallel
@@ -209,6 +207,59 @@ pass (`near_field._portion_spectra`; before, a Python loop over portions took
 2065 s of a 2807 s run for 0.0013 pe), and the cubature rows of a pencil
 group are allocated for the groups that need them (`prepare`); the hadronic
 cascade alone took 185-198 s instead of 300 s on 64 threads.
+
+## Memory of an event of 200 TeV
+
+The pseudo nu_tau of the table with the tables of the Baikal bundle, 288 OMs, on
+2026-12-28: 118,202,914 steps (43,746,672 / 4,077 / 74,452,165), 60,280,336 finest
+cells (25,830,953 / 3,105 / 34,446,278) and 586,866 elements; server with two Xeon Gold
+5218, 8 threads. GB is 2^30 bytes of the process's own memory (`RssAnon`). The tables
+mapped from the disk are apart: 4.4-6.5 GB were resident, which the system takes
+back when it needs them. The stages after the first read the cells from a file, so
+they do not hold what Geant4 leaves.
+
+| Stage | Peak before, GB | Peak now, GB | Grows with |
+|---|---:|---:|---|
+| Geant4 and the light sink | 25.8 | 13.9 | finest cells, 200 bytes each |
+| cells to elements, with the cells in memory | 20.4 | 11.5 | finest cells |
+| order 1: pencils of the largest component | 25.6 | 11.7 | elements: 56,318,339 pencils of 144 bytes from 285,888 elements |
+| order 1: pencils and groups | 28.9 | 11.7 | the same, and groups of one OM per thread |
+| source of order >=2 | 17.6 | 5.6 | elements |
+| order >=2 | 16.7 | 4.4 | OMs and time bins |
+
+The answer has the same bits before and after. What was done:
+
+* the sink moves its cells to numpy instead of copying them
+  (`LightSink.take_result`, used by `Simulation.run`);
+* `release_cells=True` lets the finest cells go as they are merged, and `merge_sums`
+  computes their coordinates and keys by blocks;
+* a pencil takes 144 bytes instead of 240, and the table of the pencils is in memory
+  once (`order1.md`);
+* a table of groups has two integers per key instead of five and half the bytes per slot,
+  and the first table of an OM is freed before the means of the second are made; an
+  acceptance without the cubic term, unlike that of Baikal, needs 29 columns of 49;
+* the time-contiguous copy of the first-entry tables, 3.6 GB, is made only when it
+  takes at most 1/16 of the free memory (`receiver_first_atlas.TIME_LAYOUT_SHARE`).
+
+Geant4, the cells and the transport in one process, the way of the example at the top
+of this page, under a hard limit of the memory of the process without swap
+(`systemd-run --scope -p MemoryMax=16G -p MemorySwapMax=0`; the limit counts the mapped
+tables too):
+
+| Limit, GB | Threads | Peak of the own memory, GB | Same bits |
+|---:|---:|---:|---|
+| 32 | 12 | 17.4 | yes |
+| 16 | 8 | 14.4 | yes |
+
+Before, the finest cells (11.2 GB) lived as long as the event, beside the 28.9 GB of
+the transport. The time is not longer: a tau neutrino of 1 TeV takes 113.6 s instead of
+119.7-119.9 s on 8 threads, and 118.2 s without the copy of the tables.
+
+A thread holds the groups of one OM. The transport of the hadronic cascade alone takes
+11.1 GB with 8 threads, 13.2 GB with 16 and 16.7 GB with 32, that is 0.2-0.3 GB per
+thread, and gives the same bits: `threads=` of `EventTransport` bounds it. With 8 threads
+the largest part is the sink, so the number of finest cells decides whether an event
+fits: 60 million took 14.4 GB of the 16.
 
 ## Measured: muons through the sink
 

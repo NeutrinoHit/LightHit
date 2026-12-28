@@ -105,8 +105,9 @@ The secondary route reuses bitwise equal emission positions and clocks,
 without reordering pencil accumulation. The charge/error pass supplies the
 same spatial brackets and spectral scales to the time pass when the grids
 and optics match. Immutable CDF rows are copied lazily to contiguous time
-lanes, preserving the scalar reduction order. The cache uses the required
-payload and available RAM; writable tables or insufficient headroom retain
+lanes, preserving the scalar reduction order. The copy of an
+atlas may take 1/16 of the free memory (`receiver_first_atlas.TIME_LAYOUT_SHARE`);
+writable tables or larger copies retain
 the canonical interpolator (`contiguous_time=False` is an explicit control).
 Groups wholly outside the existing readout window retain their all-time
 charge and need no time-CDF contraction.

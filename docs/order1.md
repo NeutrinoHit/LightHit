@@ -70,6 +70,12 @@ uniform variances `delta^2/12`. The pencil of a bin is the mean point, the direc
 of the resultant `R = <s>` and the direction covariance `<s s^T> - R R^T` on its two
 axes. The total light is kept exactly (`test_ring_bins_hold_the_moments_of_uniform_rings_on_segments`).
 
+A pencil is 18 numbers, 144 bytes: position, direction, two lights, time, major axis,
+two direction variances and four numbers of the position spread on the axes
+(`_prompt_numba.pencil_shape`). A parent pixel adds its row and the time variance of its
+children. The table of all pencils of a component is the largest array of a big event;
+`prompt_pencils.GrowingTable` fills it range by range, so it is in memory once.
+
 | | |
 |---|---|
 | ![](figures/order1/01-pencils-of-elements.png) | Pencils of the 400 synthetic elements of the notebook (14,116 pencils from 478 pieces). |

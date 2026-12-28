@@ -278,6 +278,7 @@ flowchart LR
   end
   subgraph _memory [_memory]
     _memory_available_bytes[available_bytes]
+    _memory_map_in_order[map_in_order]
   end
   subgraph _portable [_portable]
     _portable_fingerprint[fingerprint]

@@ -33,21 +33,29 @@ Method
    The distinct rows of the blocks, in the order of the blocks, are then
    numbered once more: the first row of a key in this list is its first row
    in the whole array, so the numbers are those of one pass.
-2. **Numbers** (:func:`cell_index`, :func:`cell_order_of_appearance`). The
-   distinct rows are numbered in the order of their first appearance, or in
-   the lexicographic order of their keys (that of ``np.unique``). For the
+2. **Numbers** (:func:`cell_index`). The distinct rows are numbered in the
+   lexicographic order of their keys (that of ``np.unique``). For the
    sort, neighbouring columns are packed into as few 64-bit words as their
    ranges allow (:func:`packed_columns`), which keeps the order.
+3. **Keys that are not stored** (:func:`order_of_appearance`). The keys of
+   tens of millions of rows take gigabytes. They are computed block by
+   block on threads, each block is numbered on its own, and one table takes
+   the distinct keys of the blocks in their order (:func:`_add_keys`). Only
+   the distinct keys and a few blocks are in memory at a time; the numbers
+   are those of the order of first appearance in one pass.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 import numpy as np
 from ._jit import njit
+from ._memory import map_in_order
 
 __all__ = ["HASH_START", "HASH_MULTIPLIER", "HASH_SHIFT", "BLOCK_ROWS", "first_seen", "packed_columns", "cell_index",
-           "cell_order_of_appearance"]
+           "order_of_appearance"]
 
 
 #: Mixing constants of the SplitMix64 generator of S. Vigna (the golden-ratio
@@ -60,7 +68,7 @@ HASH_SHIFT = 31
 #: Largest value of a signed 64-bit word of :func:`packed_columns`.
 LARGEST_WORD = (1 << 63) - 1
 
-#: Rows of one block of :func:`first_seen`: large against the start of a
+#: Rows of one block of :func:`first_seen` and :func:`order_of_appearance`: large against the start of a
 #: thread, small enough for the table of a block to stay in the cache.
 BLOCK_ROWS = 1 << 18
 
@@ -110,7 +118,7 @@ def first_seen(key: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 @njit(cache=True, nogil=True)
 def _first_seen_in_block(key):
     """Step 1 in one pass over the rows (:func:`first_seen`)."""
-    rows, columns = key.shape
+    rows = len(key)
     size = 1
     while size < 2 * rows + 2:
         size *= 2
@@ -119,12 +127,7 @@ def _first_seen_in_block(key):
     ids = np.empty(rows, np.int64)
     used = 0
     for i in range(rows):
-        # hash of the row: code = (code ^ key) * M, code ^= code >> 31, column by column
-        code = np.uint64(HASH_START)
-        for j in range(columns):
-            code = (code ^ np.uint64(key[i, j])) * np.uint64(HASH_MULTIPLIER)
-            code ^= code >> np.uint64(HASH_SHIFT)
-        slot = np.int64(code & np.uint64(size - 1))
+        slot = np.int64(_hash_of(key[i]) & np.uint64(size - 1))
         while True:
             known = table[slot]
             if known < 0:
@@ -133,13 +136,7 @@ def _first_seen_in_block(key):
                 ids[i] = used
                 used += 1
                 break
-            same = True
-            row = first[known]
-            for j in range(columns):
-                if key[row, j] != key[i, j]:
-                    same = False
-                    break
-            if same:
+            if _same_key(key[first[known]], key[i]):
                 ids[i] = known
                 break
             slot = (slot + 1) & (size - 1)
@@ -220,20 +217,122 @@ def cell_index(key: np.ndarray) -> np.ndarray:
     return rank[ids]
 
 
-def cell_order_of_appearance(key: np.ndarray) -> np.ndarray:
-    """Number of the cell of every row of ``key``, cells in the order in which they first appear.
+class KeyTable(NamedTuple):
+    """The distinct keys met so far, in the order of their first appearance (:func:`_add_keys`).
+
+    Attributes
+    ----------
+    slots : (S,) int64 array
+        Number of the key in every slot, -1 for an empty one; ``S`` a power of two.
+    keys : (S / 2, C) int64 array
+        The keys; only the rows in use are written.
+    """
+    slots: np.ndarray
+    keys: np.ndarray
+
+
+def order_of_appearance(keys_of_rows: Callable[[slice], np.ndarray], count: int) -> np.ndarray:
+    """Number of the cell of each of ``count`` rows, cells in the order in which they first appear (step 3).
 
     Parameters
     ----------
-    key : (N, C) int array
+    keys_of_rows : callable
+        ``keys_of_rows(rows)`` gives the ``(len(rows), C)`` int keys of a
+        slice of the rows. It is called on several threads.
+    count : int
+        Number of rows.
 
     Returns
     -------
-    (N,) int64 array
+    (count,) int64 array
 
     Example
     -------
-    >>> cell_order_of_appearance(np.array([[2, 0], [1, 5], [2, 0]])).tolist()
+    >>> key = np.array([[2, 0], [1, 5], [2, 0]])
+    >>> order_of_appearance(lambda rows: key[rows], 3).tolist()
     [0, 1, 0]
     """
-    return first_seen(np.ascontiguousarray(key, np.int64))[0]
+    from .prompt import thread_count
+
+    def block(rows: slice) -> tuple[np.ndarray, np.ndarray]:
+        """The numbers of the rows inside their block and the distinct keys of the block."""
+        key = np.ascontiguousarray(keys_of_rows(rows), np.int64)
+        ids, first = _first_seen_in_block(key)
+        return ids, key[first]
+
+    if count <= BLOCK_ROWS:
+        return block(slice(0, count))[0]
+    blocks = [slice(start, min(start + BLOCK_ROWS, count)) for start in range(0, count, BLOCK_ROWS)]
+    numbers = np.empty(count, np.int64)
+    table, used = None, 0
+    with ThreadPoolExecutor(thread_count()) as pool:
+        for rows, (ids, distinct) in zip(blocks, map_in_order(pool, block, blocks, ahead=2 * thread_count())):
+            table = _table_with_room(table, used, distinct)
+            number_of_distinct, used = _add_keys(table, used, distinct)
+            numbers[rows] = number_of_distinct[ids]
+    return numbers
+
+
+def _table_with_room(table: KeyTable | None, used: int, distinct: np.ndarray) -> KeyTable:
+    """The table with free rows for all keys ``distinct``: itself, or one of twice the slots or more."""
+    rows = 0 if table is None else len(table.keys)
+    if used + len(distinct) <= rows:
+        return table
+    size = 2
+    while size < 2 * (used + len(distinct)):
+        size *= 2
+    keys = np.empty((size // 2, distinct.shape[1]), np.int64)
+    if table is not None:
+        keys[:used] = table.keys[:used]
+    larger = KeyTable(np.full(size, -1, np.int64), keys)
+    _place_again(larger, used)
+    return larger
+
+
+@njit(cache=True, nogil=True, inline="always")
+def _hash_of(key):
+    """Step 1 for one key: the columns mixed one after another."""
+    code = np.uint64(HASH_START)
+    for j in range(len(key)):
+        code = (code ^ np.uint64(key[j])) * np.uint64(HASH_MULTIPLIER)
+        code ^= code >> np.uint64(HASH_SHIFT)
+    return code
+
+
+@njit(cache=True, nogil=True, inline="always")
+def _same_key(one, other):
+    """Whether two keys agree in every column."""
+    for j in range(len(one)):
+        if one[j] != other[j]:
+            return False
+    return True
+
+
+@njit(cache=True, nogil=True)
+def _place_again(table, used):
+    """Put the numbers of the first ``used`` keys, all distinct, into the empty slots of a new table."""
+    slots, keys = table
+    last_slot = np.uint64(len(slots) - 1)
+    for number in range(used):
+        slot = np.int64(_hash_of(keys[number]) & last_slot)
+        while slots[slot] >= 0:
+            slot = (slot + 1) & (len(slots) - 1)
+        slots[slot] = number
+
+
+@njit(cache=True, nogil=True)
+def _add_keys(table, used, distinct):
+    """The number of every key of ``distinct`` in the table, new keys added after the ``used`` ones."""
+    slots, keys = table
+    last_slot = np.uint64(len(slots) - 1)
+    numbers = np.empty(len(distinct), np.int64)
+    for i in range(len(distinct)):
+        slot = np.int64(_hash_of(distinct[i]) & last_slot)
+        while slots[slot] >= 0 and not _same_key(keys[slots[slot]], distinct[i]):
+            slot = (slot + 1) & (len(slots) - 1)
+        if slots[slot] < 0:
+            slots[slot] = used
+            keys[used] = distinct[i]
+            used += 1
+        numbers[i] = slots[slot]
+    return numbers, used

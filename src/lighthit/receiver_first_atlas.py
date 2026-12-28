@@ -176,7 +176,6 @@ import numpy as np
 
 from . import _memory
 from ._portable import same_values
-from ._prompt_numba import pencil_shape
 from ._receiver_angle_cells import build_theta_bit_lut, build_theta_thresholds
 from ._receiver_first_groups import (CellGrid, GroupSource, OMPose, ParentPixels, RadialRange, SharedEmission,
                                      WidthRule, pencil_groups, source_pencils)
@@ -203,6 +202,12 @@ SCHEMA = 'lighthit/first-entry-q1-atlas/1'
 
 #: Arrays of an atlas, one ``.npy`` file each.
 ARRAY_NAMES = ('radii_m', 'hit_charge', 'hit_cdf', 'hit_integral', 'miss_charge', 'miss_cdf', 'miss_integral')
+
+#: Largest part of the free memory that the time-contiguous copy of an atlas may take. The copies
+#: of the Baikal tables are 3.6 GB, 2.9 of them for the fine time grid, and save 6 % of order 1
+#: (130.0 s with them, 138.8 s without on a tau neutrino of 1 TeV, 3 threads). With 1/16 a computer
+#: of 32 GB or less leaves that memory to the pencils of the event.
+TIME_LAYOUT_SHARE = 1 / 16
 
 #: Serialises the copies of :meth:`FirstEntryAtlas._time_layout` between threads.
 _TIME_LAYOUT_LOCK = Lock()
@@ -485,15 +490,6 @@ def _check_covariance_rule(order: int, tolerance: float) -> None:
         raise ValueError('positive covariance quadrature order and nonnegative tolerance required')
 
 
-def _pencil_shape(pencils: dict):
-    """Shape of the pencils for the grouping, computed once and kept in ``pencils['_first_entry_shape']``."""
-    shape = pencils.get('_first_entry_shape')
-    if shape is None:
-        shape = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
-        pencils['_first_entry_shape'] = shape
-    return shape
-
-
 def _width_rule(*, radial_only: bool, covariance_order: int, covariance_tolerance: float) -> WidthRule:
     """Rule that spreads a wide group: the two-angle screening rule, or the Gauss-Hermite rule.
 
@@ -518,13 +514,13 @@ def _parent_pixels(pencils: dict, config: PromptConfig) -> ParentPixels:
     Example
     -------
     >>> from lighthit.prompt import PromptConfig
-    >>> pencils = dict(hierarchy_parent=np.array([-2, 0]), next_node=np.array([2, 2]), _hierarchy_smoothing=4.0)
+    >>> pencils = dict(parent_rows=np.array([0, 2]), _hierarchy_smoothing=4.0)
     >>> parents = _parent_pixels(pencils, PromptConfig())
     >>> parents.smoothing, len(parents.time_var)
     (4.0, 0)
     """
-    time_var = pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None
-    return ParentPixels(parent=pencils['hierarchy_parent'], next_node=pencils['next_node'],
+    time_var = pencils.get('parent_time_var') if '_hierarchy_time_spread_ns' in pencils else None
+    return ParentPixels(rows=pencils['parent_rows'],
                         smoothing=float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)),
                         time_var=np.empty(0) if time_var is None else time_var,
                         time_var_max=float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2)
@@ -999,8 +995,8 @@ class FirstEntryAtlas:
         time node; with the time axis last the inner loop runs along
         contiguous memory, in the same order of the sums. The copy is made
         lazily, row by row, for read-only (memory-mapped) tables only and
-        only when the free memory holds both branches; a row is published
-        after its copy and never changed. Otherwise None: the stored layout
+        only when both branches take at most :data:`TIME_LAYOUT_SHARE` of the
+        free memory; a row is published after its copy and never changed. Otherwise None: the stored layout
         is read.
         """
         needed = time_cdf_rows(radii=radii, angles=angles, clocks=clocks, spreads=spreads, log_radii=log_radii,
@@ -1014,7 +1010,7 @@ class FirstEntryAtlas:
         """Place the time axis last for each requested branch and radial index.
 
         The boolean mask has shape (2, number of radii). Writable arrays
-        and tables that exceed the available memory retain their stored layout.
+        and tables above :data:`TIME_LAYOUT_SHARE` of the free memory retain their stored layout.
 
         >>> from lighthit.examples.glass_tables import example_glass_kernel
         >>> from lighthit.receiver_prompt import first_entry_backend
@@ -1049,9 +1045,9 @@ class FirstEntryAtlas:
 
     @staticmethod
     def _allocate_time_layout(identity: tuple, sources: tuple, needed: np.ndarray) -> TimeLayoutCache:
-        """Empty time-last copies of ``sources``, or a cache without arrays when the memory does not hold both."""
+        """Empty time-last copies of ``sources``, or a cache without arrays when both take too much memory."""
         try:
-            if sum(array.nbytes for array in sources) > _memory.available_bytes():
+            if sum(array.nbytes for array in sources) > TIME_LAYOUT_SHARE * _memory.available_bytes():
                 return TimeLayoutCache(identity=identity)
             arrays = tuple(np.empty(np.moveaxis(array, 2, -1).shape, dtype=array.dtype) for array in sources)
         except (MemoryError, OSError, RuntimeError):
@@ -1170,11 +1166,8 @@ class FirstEntryAtlas:
         Parameters
         ----------
         pencils : dict
-            Pencils of :func:`lighthit.prompt_pencils.compress`. The key
-            ``_first_entry_shape`` (their shape for the grouping, computed
-            once) is written into this dict on the first call, and later
-            calls with the same dict reuse it; the optional private keys
-            ``_first_entry_geometry_representatives``,
+            Pencils of :func:`lighthit.prompt_pencils.compress`; the optional
+            private keys ``_first_entry_geometry_representatives``,
             ``_first_entry_geometry_ids``, ``_hierarchy_smoothing`` and
             ``_hierarchy_time_spread_ns`` are read when present.
         receiver : (3,) array
@@ -1226,7 +1219,7 @@ class FirstEntryAtlas:
         ...     g=0.9, tables=tables, config=config)
         >>> pencils = dict(position=np.zeros((1, 3)), direction=np.array([[0.0, 0.0, 1.0]]),
         ...     major=np.array([[1.0, 0.0, 0.0]]), w0=np.ones(1), w2=np.zeros(1), time=np.zeros(1),
-        ...     var_major=np.zeros(1), var_minor=np.zeros(1), pos_cov=np.zeros((1, 6)))
+        ...     var_major=np.zeros(1), var_minor=np.zeros(1), shape=np.zeros((1, 4)))
         >>> grouping = atlas.pencil_groups(pencils, np.array([1.0, 0.0, 2.5]), np.array([0.0, 0.0, 1.0]),
         ...     np.array([1.0]), PromptConfig())
         >>> grouping.metadata['groups'], grouping.groups.radii.round(4).tolist()
@@ -1281,14 +1274,14 @@ class FirstEntryAtlas:
         >>> from lighthit.prompt import PromptConfig
         >>> atlas = first_entry_backend(example_glass_kernel([[3., 0., 0.]])).reference_atlas
         >>> pencils = dict.fromkeys(("position", "direction", "w0", "w2", "time", "major",
-        ...                          "var_major", "var_minor", "_first_entry_shape"), np.empty((0, 3)))
+        ...                          "var_major", "var_minor", "shape"), np.empty((0, 3)))
         >>> atlas.group_arguments(pencils, np.ones(1), PromptConfig()).polynomial.tolist()
         [1.0, 0.0, 0.0, 0.0]
         """
         polynomial = _cubic_acceptance(polynomial)
         _check_covariance_rule(covariance_order, covariance_tolerance)
-        # G2. the pencil shape, the width rule and the radial range of the tables
-        columns = source_pencils(pencils, _pencil_shape(pencils), selected)
+        # G2. the pencils, the width rule and the radial range of the tables
+        columns = source_pencils(pencils, selected)
         width = _width_rule(radial_only=radial_only, covariance_order=covariance_order,
                             covariance_tolerance=covariance_tolerance)
         cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
@@ -1302,7 +1295,7 @@ class FirstEntryAtlas:
         # parents and shared geometries number all pencils: a selection reads its pencils one by one
         parents, shared = ParentPixels(), SharedEmission()
         if selected is None:
-            if pencils.get('hierarchy_parent') is not None:
+            if pencils.get('parent_rows') is not None:
                 parents = _parent_pixels(pencils, config)
             representatives = pencils.get('_first_entry_geometry_representatives', ())
             if len(representatives):

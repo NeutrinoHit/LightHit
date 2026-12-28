@@ -115,7 +115,7 @@ if mode == "stream":
     light["cell_sums"] = [saved[f"cell_sums_{k}"] for k in range(3)]
     record = json.loads((work / "geant4.json").read_text())
     began = time.perf_counter()
-    showers = streamed_showers(plan, light, labels=LABELS)
+    showers = streamed_showers(plan, light, labels=LABELS, release_cells=True)
     record["cells_s"] = time.perf_counter() - began
     record["cell_elements"] = [len(s) for s in showers]
     record["cells_per_level"] = [s.info["per_level"] for s in showers]

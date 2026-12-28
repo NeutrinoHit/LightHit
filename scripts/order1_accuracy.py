@@ -60,7 +60,7 @@ def narrow_pencils(direction: np.ndarray, *, time_ns: float = 0.0) -> dict:
     major /= np.linalg.norm(major, axis=1)[:, None]
     return dict(position=np.zeros((count, 3)), direction=direction, major=major, w0=np.ones(count),
                 w2=np.zeros(count), time=np.full(count, time_ns), var_major=np.zeros(count),
-                var_minor=np.zeros(count), pos_cov=np.zeros((count, 6)))
+                var_minor=np.zeros(count), shape=np.zeros((count, 4)))
 
 
 def scaled_cells(config: PromptConfig, scale: float) -> PromptConfig:

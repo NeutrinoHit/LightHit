@@ -1,4 +1,4 @@
-"""Memory that the operating system can give to this process now.
+"""Memory that the operating system can give to this process now, and maps that keep few results in it.
 
 Why
 ---
@@ -6,6 +6,10 @@ Some tables are loaded into memory only when they fit
 (:mod:`lighthit.receiver_first_atlas`). The free memory is a snapshot and
 reserves nothing. When it cannot be read, :func:`available_bytes` raises, so a
 caller chooses a fixed budget and never guesses the machine size.
+
+``ThreadPoolExecutor.map`` starts every item at once. When its results are read
+more slowly than they are made, all of them wait in memory. :func:`map_in_order`
+starts an item only when an earlier result has been read.
 
 Method
 ------
@@ -16,6 +20,8 @@ Method
    each cgroup above it, since a parent may set the tighter limit.
 3. **Other systems**: ``SC_AVPHYS_PAGES`` times ``SC_PAGE_SIZE`` of
    ``os.sysconf``.
+4. **Bounded map** (:func:`map_in_order`): a queue of at most ``ahead`` started
+   items, read from its front, so the results come in the order of the items.
 """
 from __future__ import annotations
 
@@ -23,6 +29,9 @@ import os
 import re
 import subprocess
 import sys
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 #: Pages that macOS can hand out at once (step 1).
@@ -95,3 +104,33 @@ def available_bytes() -> int:
         return os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
     except (AttributeError, ValueError, OSError) as error:
         raise RuntimeError('cannot read available memory') from error
+
+
+def map_in_order(pool: ThreadPoolExecutor, function: Callable, items: Iterable, *, ahead: int) -> Iterator:
+    """``function(item)`` of every item, in the order of the items, at most ``ahead`` started and not yet read (step 4).
+
+    Parameters
+    ----------
+    pool : ThreadPoolExecutor
+    function : callable
+    items : iterable
+    ahead : int
+        Twice the number of threads keeps them busy.
+
+    Yields
+    ------
+    The results, as the caller asks for them.
+
+    Example
+    -------
+    >>> with ThreadPoolExecutor(2) as pool:
+    ...     list(map_in_order(pool, abs, [-1, 2, -3], ahead=2))
+    [1, 2, 3]
+    """
+    waiting = deque()
+    for item in items:
+        if len(waiting) == ahead:
+            yield waiting.popleft().result()
+        waiting.append(pool.submit(function, item))
+    while waiting:
+        yield waiting.popleft().result()

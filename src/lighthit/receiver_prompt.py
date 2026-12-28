@@ -119,7 +119,6 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 import numpy as np
 
 from ._portable import same_values
-from ._prompt_numba import pencil_shape
 from ._receiver_band_first import BandCharge, band_charge, band_time
 from ._receiver_emission_geometry import share_pencil_geometry
 from ._receiver_first_groups import (CellGrid, GroupSource, ParentPixels, RadialRange, WidthRule,
@@ -506,7 +505,7 @@ class FirstEntryPrompt:
         Parameters
         ----------
         pencils : dict
-            Screening pencils with ``_first_entry_shape``.
+            Screening pencils.
         polynomial : (4,) array
             Acceptance :math:`p_0 \dots p_3` (module docstring, Notation), padded to four coefficients.
         config : lighthit.prompt.PromptConfig
@@ -523,11 +522,10 @@ class FirstEntryPrompt:
                         theta_min=float(config.merge_theta_min), log_theta_ratio=math.log1p(SCREEN_THETA_RATIO),
                         theta_thresholds=cells.thresholds, theta_lut=cells.lut, theta_first=cells.first)
         parents = ParentPixels()
-        if pencils.get('hierarchy_parent') is not None:
-            parents = ParentPixels(parent=pencils['hierarchy_parent'], next_node=pencils['next_node'],
-                                   smoothing=float(config.smoothing_factor))
+        if pencils.get('parent_rows') is not None:
+            parents = ParentPixels(rows=pencils['parent_rows'], smoothing=float(config.smoothing_factor))
         return GroupSource(
-            pencils=source_pencils(pencils, pencils['_first_entry_shape']), polynomial=polynomial, grid=grid,
+            pencils=source_pencils(pencils), polynomial=polynomial, grid=grid,
             width=WidthRule(nodes=rule.tangent, weights=rule.weighted_sec2,
                             covariance_tolerance=covariance_tolerance(config.smoothing_factor), radial_only=True),
             parents=parents, radii=RadialRange(*self.radius_range))
@@ -580,8 +578,7 @@ class FirstEntryPrompt:
         Parameters
         ----------
         pencils : dict
-            Screening pencils (:func:`lighthit.prompt_pencils.compress_screen`)
-            with ``_first_entry_shape``.
+            Screening pencils (:func:`lighthit.prompt_pencils.compress_screen`).
         positions, looks : (N, 3) arrays
             OM centres (m) and unit looks.
         origins : (N,) array
@@ -610,7 +607,7 @@ class FirstEntryPrompt:
         >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
         >>> backend = FirstEntryPrompt(kernel)
         >>> pencils = dict.fromkeys(["position", "direction", "w0", "w2", "time", "major", "var_major",
-        ...                          "var_minor", "_first_entry_shape"], np.zeros((0, 3)))
+        ...                          "var_minor", "shape"], np.zeros((0, 3)))
         >>> screened = backend.screen(pencils, np.zeros((1, 3)), np.array([[0.0, 0.0, 1.0]]), np.zeros(1),
         ...                           np.empty(0, dtype=int), np.array([1.0]), PromptConfig(), spectral_tables(kernel))
         >>> len(screened.charge)
@@ -1013,15 +1010,6 @@ def fine_pencils(elements: SpectralLightElements, segments: Segments, config: Pr
     return pencils
 
 
-def add_lookup_geometry(pencils: dict, *, share: bool = False) -> dict:
-    """Add to ``pencils`` what the groups read: the shape and, with ``share``, the geometry of equal positions."""
-    if '_first_entry_shape' not in pencils:
-        pencils['_first_entry_shape'] = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
-    if share:
-        share_pencil_geometry(pencils)
-    return pencils
-
-
 @dataclass
 class OrderOneRows:
     """Order 1 of the target OMs before it is put in its rows of the detector.
@@ -1079,7 +1067,7 @@ def screened_order1(kernel: TransportKernel, unit: LightUnit, oms: OMGeometry, t
     timings = {}
     # 1. the coarse pencils of the unit
     with timed(timings, 'order1_screen_compress_seconds'):
-        pencils = add_lookup_geometry(compress_screen(unit.elements, unit.segments, unit.config))
+        pencils = compress_screen(unit.elements, unit.segments, unit.config)
 
     # 2. their charge at every OM, in one compiled loop where the tables allow it
     with timed(timings, 'order1_screen_eval_seconds'):
@@ -1154,7 +1142,9 @@ def grouped_order1(kernel: TransportKernel, unit: LightUnit, oms: OMGeometry, ta
     timings = {}
     # 1. the pencils of the elements
     with timed(timings, 'order1_compress_seconds'):
-        pencils = add_lookup_geometry(fine_pencils(unit.elements, unit.segments, unit.config), share=reuse_geometry)
+        pencils = fine_pencils(unit.elements, unit.segments, unit.config)
+        if reuse_geometry:
+            share_pencil_geometry(pencils)
 
     # 2. the time budget that a band gets from the full spectrum
     absolute_budget = np.zeros(len(targets))

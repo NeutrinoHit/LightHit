@@ -109,11 +109,12 @@ Measurements and settings: docs/direct-ring.md, "Emission cells".
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 import numpy as np
 
-from .cell_numbering import cell_index, cell_order_of_appearance, first_seen
+from .cell_numbering import cell_index, first_seen, order_of_appearance
 from .constants import C_VACUUM_M_PER_NS
 from . import vmf
 from .sources import PARALLEL_COSINE, REFERENCE_PHASE_INDEX, SpectralLightElements, light_axis
@@ -539,8 +540,8 @@ class CellAssignment:
 
 
 def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.ndarray], np.ndarray],
-                 *, cells: EmissionCells,
-                 numbering: Callable[[np.ndarray], np.ndarray]) -> CellAssignment:
+                 *, cells: EmissionCells, numbering: Callable[[np.ndarray], np.ndarray] | None = None,
+                 rows_are_finest_cells: bool = False) -> CellAssignment:
     r"""Cells of the steps, from the finest level to the coarsest.
 
     At every level the steps not yet in a cell are keyed; a cell with at
@@ -557,9 +558,14 @@ def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.
         keys of the steps ``rows`` at level number ``index``.
     cells : EmissionCells
         The levels and ``min_fraction``.
-    numbering : callable
-        Numbers the distinct rows of a key array: :func:`lighthit.cell_numbering.cell_index` or
-        :func:`lighthit.cell_numbering.cell_order_of_appearance`.
+    numbering : callable, optional
+        Numbers the distinct rows of the array of all keys of a level, as
+        :func:`lighthit.cell_numbering.cell_index`. Without it the cells are
+        numbered in the order of their first appearance and the keys are
+        computed in blocks (:func:`lighthit.cell_numbering.order_of_appearance`).
+    rows_are_finest_cells : bool
+        The rows are not steps but the cells of the finest level already,
+        each a cell of its own: they are neither keyed nor numbered there.
 
     Returns
     -------
@@ -573,7 +579,7 @@ def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.
     >>> light = np.array([1.0, 1.0, 1.0, 3e-6])
     >>> keys = lambda index, level, rows: np.c_[rows] if index == 0 else np.zeros((len(rows), 1))
     >>> two_levels = EmissionCells(levels=DEFAULT_LEVELS[:2])
-    >>> assigned = assign_cells(light, keys, cells=two_levels, numbering=cell_index)
+    >>> assigned = assign_cells(light, keys, cells=two_levels)
     >>> assigned.cell.tolist(), assigned.per_level
     ([0, 1, 2, 3], [3, 1])
     """
@@ -587,19 +593,33 @@ def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.
             per_level.append(0)
             continue
         # cells of the pending steps at this level and their light
-        of_step = numbering(keys_of_level(index, level, pending))
-        light_of_cell = np.bincount(of_step, weights=light[pending])
+        if index == 0 and rows_are_finest_cells:
+            of_step, light_of_cell = pending, light
+        else:
+            if numbering is None:
+                of_step = order_of_appearance(partial(_keys_of_block, keys_of_level, index, level, pending),
+                                              len(pending))
+            else:
+                of_step = numbering(keys_of_level(index, level, pending))
+            light_of_cell = np.bincount(of_step, weights=light[pending])
 
         # keep the cells with enough light (all of them at the last level)
         last = index == len(cells.levels) - 1
         keep = np.ones(len(light_of_cell), bool) if last else light_of_cell >= smallest_light
         accepted = keep[of_step]
-        number = np.cumsum(keep) - 1 + count
+        number = np.cumsum(keep)
+        number += count - 1
         cell[pending[accepted]] = number[of_step[accepted]]
         count += int(keep.sum())
         per_level.append(int(keep.sum()))
         pending = pending[~accepted]
+        del of_step, number  # as long as the steps: not kept while the next level is numbered
     return CellAssignment(cell=cell, count=count, per_level=per_level)
+
+
+def _keys_of_block(keys_of_level, index, level, pending, block):
+    """The keys of the pending steps of a slice ``block`` at one level."""
+    return keys_of_level(index, level, pending[block])
 
 
 # ---------------------------------------------------------------------------
@@ -1213,7 +1233,8 @@ class CellSums:
     key : (M, 8) int array
         The keys of the finest level (:func:`cell_keys`) in ``frame`` and the
         family of the cell's steps as the last column; a key of seven
-        columns is taken as family 0.
+        columns is taken as family 0. :func:`merge_sums` reads the family
+        alone, so a key of one column, the family, is enough for it.
     sums : (M, 17) array
         The columns :data:`SUM_COLUMNS`.
     frame : CellFrame
@@ -1230,8 +1251,8 @@ class CellSums:
         sums = np.ascontiguousarray(self.sums, float)
         if key.ndim == 2 and key.shape[1] == 7:
             key = np.ascontiguousarray(np.column_stack((key, np.zeros(len(key), np.int64))))
-        if key.ndim != 2 or key.shape[1] != 8 or sums.shape != (len(key), len(SUM_COLUMNS)):
-            raise ValueError(f"key (n, 8) and sums (n, {len(SUM_COLUMNS)}) required")
+        if key.ndim != 2 or key.shape[1] not in (1, 8) or sums.shape != (len(key), len(SUM_COLUMNS)):
+            raise ValueError(f"key (n, 8) or (n, 1) and sums (n, {len(SUM_COLUMNS)}) required")
         object.__setattr__(self, "key", key)
         object.__setattr__(self, "sums", sums)
 
@@ -1242,7 +1263,7 @@ class CellSums:
     @property
     def family(self) -> np.ndarray:
         """The family of every cell (0: none)."""
-        return self.key[:, 7]
+        return self.key[:, -1]
 
 
 def cell_sums(elements: SpectralLightElements, frame: CellFrame | None = None,
@@ -1283,6 +1304,19 @@ def cell_sums(elements: SpectralLightElements, frame: CellFrame | None = None,
     return CellSums(key=key[first], sums=sums, frame=frame, level=level)
 
 
+def _coordinates_of_sums(columns: np.ndarray, frame: FrameVectors) -> CellCoordinates:
+    """Step 2 for finest cells: the coordinates of their means, from rows of :attr:`CellSums.sums`."""
+    column = SUM_COLUMN_INDEX
+    light = columns[:, column["c0"]]
+    direction_sum = columns[:, DIRECTION_COLUMNS]
+    return cell_coordinates(
+        midpoint_m=columns[:, MIDPOINT_COLUMNS] / light[:, None],
+        direction=direction_sum / np.linalg.norm(direction_sum, axis=1)[:, None],
+        time_ns=columns[:, column["t"]] / light,
+        inverse_beta=np.sqrt(-columns[:, column["c2"]] / light),
+        frame=frame)
+
+
 def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
                reference_phase_index: float = REFERENCE_PHASE_INDEX,
                provenance: dict | None = None) -> tuple[SpectralLightElements, dict]:
@@ -1295,6 +1329,10 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
     light-weighted midpoint, direction, delay and
     :math:`1/\beta = \sqrt{-C_2/W}`, and always by their family. The cells
     of a level are numbered in the order of their first appearance.
+
+    A shower of 200 TeV has tens of millions of finest cells of 200 bytes.
+    Their means and their keys at the coarser levels are computed in blocks
+    (:func:`lighthit.cell_numbering.order_of_appearance`) and not kept.
 
     Parameters
     ----------
@@ -1325,30 +1363,17 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
     cells = cells or EmissionCells()
     if sums.level != cells.levels[0]:
         raise ValueError("the sums must be taken on the finest level of the cells")
-    columns = sums.sums
-    column = SUM_COLUMN_INDEX
-    light = columns[:, column["c0"]]
+    frame = sums.frame.vectors()
 
-    # 2. coordinates of the finest cells from their means
-    direction_sum = columns[:, DIRECTION_COLUMNS]
-    coordinates = cell_coordinates(
-        midpoint_m=columns[:, MIDPOINT_COLUMNS] / light[:, None],
-        direction=direction_sum / np.linalg.norm(direction_sum, axis=1)[:, None],
-        time_ns=columns[:, column["t"]] / light,
-        inverse_beta=np.sqrt(-columns[:, column["c2"]] / light),
-        frame=sums.frame.vectors())
-
-    # 3-4. keys (the stored ones at the finest level) and the cells
+    # 2-4. coordinates and keys of the finest cells that pass to a coarser level, and the cells
     def keys_of_level(index, level, rows):
-        if index == 0:
-            return sums.key[rows]
-        return np.column_stack((cell_keys(coordinates.take(rows), level), sums.family[rows]))
+        return np.column_stack((cell_keys(_coordinates_of_sums(sums.sums[rows], frame), level), sums.family[rows]))
 
-    assignment = assign_cells(light, keys_of_level, cells=cells,
-                              numbering=cell_order_of_appearance)
+    assignment = assign_cells(sums.sums[:, SUM_COLUMN_INDEX["c0"]], keys_of_level, cells=cells,
+                              rows_are_finest_cells=True)
 
     # 5. sums and means of the cells
-    totals = sums_by_cell(columns, assignment.cell, assignment.count)
+    totals = sums_by_cell(sums.sums, assignment.cell, assignment.count)
     family = np.zeros(assignment.count, np.int64)
     family[assignment.cell] = sums.family
     means = cell_means(totals)

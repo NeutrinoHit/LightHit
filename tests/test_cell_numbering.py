@@ -2,7 +2,7 @@
 import numpy as np
 
 from lighthit import cell_numbering
-from lighthit.cell_numbering import cell_index, cell_order_of_appearance, first_seen, packed_columns
+from lighthit.cell_numbering import cell_index, first_seen, order_of_appearance, packed_columns
 
 
 def keys(seed=3, rows=20000):
@@ -21,7 +21,7 @@ def test_first_seen_numbers_the_distinct_rows_in_order_of_appearance():
     rank[order] = np.arange(len(order))
     np.testing.assert_array_equal(ids, rank[inverse.ravel()])
     np.testing.assert_array_equal(first, np.sort(first_index))
-    np.testing.assert_array_equal(cell_order_of_appearance(key), ids)
+    np.testing.assert_array_equal(order_of_appearance(lambda rows: key[rows], len(key)), ids)
 
 
 def test_cell_index_is_the_order_of_numpy_unique():
@@ -39,6 +39,23 @@ def test_blocks_on_threads_number_the_rows_as_one_pass(monkeypatch):
     np.testing.assert_array_equal(ids_of_blocks, ids)
     np.testing.assert_array_equal(first_of_blocks, first)
     np.testing.assert_array_equal(cell_index(key), np.unique(key, axis=0, return_inverse=True)[1].reshape(-1))
+
+
+def test_keys_computed_in_blocks_get_the_numbers_of_one_pass(monkeypatch):
+    # few keys that every block repeats, then many: the table of keys grows more than once
+    rng = np.random.default_rng(7)
+    key = np.ascontiguousarray(np.vstack((rng.integers(-3, 4, (500, 3)), rng.integers(-40, 40, (4000, 3)))), np.int64)
+    ids, _ = first_seen(key)
+    monkeypatch.setattr(cell_numbering, "BLOCK_ROWS", 64)
+    asked = []
+
+    def keys_of_rows(rows):
+        asked.append(rows)
+        return key[rows]
+
+    np.testing.assert_array_equal(order_of_appearance(keys_of_rows, len(key)), ids)
+    assert sorted((rows.start, rows.stop) for rows in asked) == [
+        (start, min(start + 64, len(key))) for start in range(0, len(key), 64)]
 
 
 def test_packed_columns_keep_the_lexicographic_order():

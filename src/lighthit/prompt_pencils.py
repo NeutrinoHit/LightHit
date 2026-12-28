@@ -35,7 +35,7 @@ symbol                 name in the code                 unit
 :math:`w_0,\ w_2`      light of the two Cherenkov       photons nm
                        fields of a pencil
 :math:`t`              emission time of a pencil        ns
-:math:`\sigma_t^2`     ``hierarchy_time_var``           ns\ :sup:`2`
+:math:`\sigma_t^2`     ``parent_time_var``              ns\ :sup:`2`
 =====================  ===============================  ==================
 
 Method
@@ -55,11 +55,10 @@ Method
    With ``parent_pixel_face`` :func:`compress` sums the nodes of every
    range into both kinds of pixels.
 3. **Layout** (:func:`lighthit._prompt_numba.hierarchy_pencils`): every
-   parent is followed by its children (preorder). ``hierarchy_parent`` holds the row of the parent of
-   a child and :data:`ROOT_PARENT` for a parent; ``next_node`` of a parent
-   is the row of the next parent, so an accepted parent skips its children.
-   ``hierarchy_time_var`` of a parent is the spread of the times of its
-   children,
+   parent is followed by its children (preorder). ``parent_rows`` holds the
+   rows of the parents and, last, the number of rows, so an accepted parent
+   skips its children to the next entry. ``parent_time_var`` of a parent is
+   the spread of the times of its children,
 
    .. math::
        \sigma_t^2 = \frac{\sum_{children} w_0\,(t - \bar t)^2}{\sum w_0} .
@@ -68,7 +67,16 @@ Method
    mean of the child times. The sum in the denominator is the parent light,
    with the numerical floor :data:`TINY_LIGHT`.
 
-4. **Screen** (:func:`compress_screen`): the coarse pencils of the screen
+4. **One table** (:class:`GrowingTable`): the pencils of a range go into
+   the table as soon as the ranges before it are there, and are let go; a
+   range is started only when few results wait
+   (:func:`lighthit._memory.map_in_order`). A
+   pencil takes 144 bytes and a parent 16 more. A shower of
+   200 TeV has tens of millions of pencils, more memory than any other array
+   of its route, so nothing is kept per pencil that a parent or the other
+   columns can give.
+
+5. **Screen** (:func:`compress_screen`): the coarse pencils of the screen
    with cells of ``screen_cell_m``, ``screen_ring_nodes`` azimuths, children
    of face ``screen_pixel_face * screen_refine_factor`` and parents of face
    ``screen_pixel_face``.
@@ -82,18 +90,19 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ._memory import map_in_order
 from .prompt import thread_count
 
 if TYPE_CHECKING:
-    from ._prompt_numba import Pencils, SubsegmentCells
+    from ._prompt_numba import Pencils, PixelTree, SubsegmentCells
     from .prompt import PromptConfig, Segments
     from .sources import SpectralLightElements
 
-__all__ = ["compress", "range_cuts", "pencil_table", "compress_screen"]
+__all__ = ["compress", "range_cuts", "GrowingTable", "compress_screen"]
 
 #: Ring nodes of one range of pieces in :func:`compress`. The ranges run in
 #: parallel, so a range must be small against the source. Its hash table of
@@ -119,10 +128,6 @@ HASH_BITS_MAX = 16
 #: signed int64 boundary at :math:`2^{63}`.
 LARGEST_PENCIL_KEY = 2.0 ** 62
 
-#: ``hierarchy_parent`` of a parent pixel, as read by
-#: :func:`lighthit._receiver_first_groups.pencil_groups`.
-ROOT_PARENT = -2
-
 #: Largest relative difference of the light of a parent and the sum of its
 #: children: both are sums of the same ring nodes in another order.
 CONSERVATION_TOLERANCE = 1e-10
@@ -130,18 +135,8 @@ CONSERVATION_TOLERANCE = 1e-10
 #: Floor on the denominator of the parent's time variance (photons nm).
 TINY_LIGHT = 1e-300
 
-#: Keys of a pencil table and the fields of :class:`lighthit._prompt_numba.Pencils`.
-PENCIL_KEYS = {
-    "position": "position",
-    "direction": "direction",
-    "w0": "w0",
-    "w2": "w2",
-    "time": "time",
-    "major": "major",
-    "var_major": "var_major",
-    "var_minor": "var_minor",
-    "pos_cov": "position_covariance",
-}
+#: Columns of a pencil table, the fields of :class:`lighthit._prompt_numba.Pencils`.
+PENCIL_COLUMNS = ("position", "direction", "w0", "w2", "time", "major", "var_major", "var_minor", "shape")
 
 
 @dataclass(frozen=True)
@@ -208,10 +203,11 @@ def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config
     dict
         ``position`` (P, 3) m, ``direction`` (P, 3), ``w0``, ``w2`` (P,)
         photons nm, ``time`` (P,) ns, ``major`` (P, 3), ``var_major``,
-        ``var_minor`` (P,) rad\ :sup:`2`, ``pos_cov`` (P, 6) m\ :sup:`2`;
+        ``var_minor`` (P,) rad\ :sup:`2`, ``shape`` (P, 4) m\ :sup:`2`
+        (:func:`lighthit._prompt_numba.pencil_shape`);
         ``ring_nodes_deposited`` without parents is the nominal ring node
         count from the input lengths and settings. With parents the output
-        includes the hierarchy arrays of step 3. A source with
+        includes ``parent_rows`` and ``parent_time_var`` of step 3. A source with
         zero emission still has pieces but produces no pencil rows.
 
     Raises
@@ -247,27 +243,26 @@ def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config
                         ring_nodes=ring_nodes, parent_pixel_face=parent_pixel_face)
     ranges = [slice(first, stop) for first, stop in zip(cuts, cuts[1:])]
     if len(ranges) == 1:
-        parts = [bin_range(ranges[0])]
+        parts = map(bin_range, ranges)
     else:
-        parts = list(prompt_pool(thread_count()).map(bin_range, ranges))
+        parts = map_in_order(prompt_pool(thread_count()), bin_range, ranges, ahead=2 * thread_count())
 
-    # 3. Assemble one table or the parent-child traversal.
-    if parent_pixel_face is not None:
-        trees = cast(list[tuple], parts)
-        offset = 0
-        for pencils, parent, following, _ in trees:
-            if offset:
-                parent[parent >= 0] += offset
-                following += offset
-            offset += len(pencils.w0)
-        columns = list(zip(*trees))
-        table = pencil_table(columns[0])
-        table["hierarchy_parent"] = np.concatenate(columns[1])
-        table["next_node"] = np.concatenate(columns[2])
-        table["hierarchy_time_var"] = np.concatenate(columns[3])
-        return table
-    pencils = pencil_table(cast("list[Pencils]", parts))
-    pencils["ring_nodes_deposited"] = _ring_nodes_deposited(elements, config=config)
+    # 3-4. Put the ranges into one table as they come, the rows of the parents counted from its start.
+    table = GrowingTable()
+    parent_rows, parent_time_var = [], []
+    for part in parts:
+        if parent_pixel_face is None:
+            table.append(part)
+        else:
+            parent_rows.append(part.parent_rows[:-1] + table.rows)
+            parent_time_var.append(part.parent_time_var)
+            table.append(part.pencils)
+    pencils = table.columns()
+    if parent_pixel_face is None:
+        pencils["ring_nodes_deposited"] = _ring_nodes_deposited(elements, config=config)
+    else:
+        pencils["parent_rows"] = np.concatenate([*parent_rows, [table.rows]])
+        pencils["parent_time_var"] = np.concatenate(parent_time_var)
     return pencils
 
 
@@ -316,7 +311,7 @@ def _sorted_pieces(emission: _EmissionArrays, *, grid: _CellGrid) -> SubsegmentC
 
 
 def _compress_range(chosen: slice, *, emission: _EmissionArrays, grid: _CellGrid, pieces: SubsegmentCells,
-                    ring_nodes: int, parent_pixel_face: int | None) -> Pencils | tuple:
+                    ring_nodes: int, parent_pixel_face: int | None) -> Pencils | PixelTree:
     from . import _prompt_numba as kernels
 
     node_count = (chosen.stop - chosen.start) * ring_nodes
@@ -333,8 +328,8 @@ def _compress_range(chosen: slice, *, emission: _EmissionArrays, grid: _CellGrid
         raise ValueError("angular refinement must be a multiple of its parent")
     ratio = grid.face // parent_pixel_face
     ordered = kernels.hierarchy_keys(keys, grid.face, ratio)
-    return kernels.hierarchy_pencils(ordered, moments, np.argsort(ordered), ratio, ROOT_PARENT,
-                                     TINY_LIGHT, CONSERVATION_TOLERANCE)
+    return kernels.hierarchy_pencils(ordered, moments, np.argsort(ordered), ratio, TINY_LIGHT,
+                                     CONSERVATION_TOLERANCE)
 
 
 def _hash_capacity(node_count: int) -> int:
@@ -393,40 +388,63 @@ def range_cuts(cells: np.ndarray, *, per_range: int) -> list[int]:
     return cuts
 
 
-def pencil_table(parts: list[Pencils]) -> dict[str, np.ndarray]:
-    """One pencil table from the pencils of several ranges, in their order (step 1).
+class GrowingTable:
+    """One pencil table made of the pencils of several ranges, in the order of :meth:`append` (step 4).
 
-    Parameters
+    The number of pencils is known only when the last range is binned. A
+    full column moves to twice the rows; the rows not yet written are only
+    reserved and take no memory. The columns move one after another, so
+    beside the table there is at most one old column.
+
+    Attributes
     ----------
-    parts : list of lighthit._prompt_numba.Pencils
-        Pencils of the ranges, in the order of the cells.
-
-    Returns
-    -------
-    dict
-        The arrays of :func:`compress` under the keys of :data:`PENCIL_KEYS`.
+    rows : int
+        Pencils in the table.
 
     Example
     -------
     >>> from lighthit._prompt_numba import Pencils
     >>> one = Pencils(position=np.array([[1., 2., 3.]]), direction=np.array([[0., 0., 1.]]),
     ...               w0=np.array([4.]), w2=np.array([4.]), time=np.array([5.]), major=np.zeros((1, 3)),
-    ...               var_major=np.zeros(1), var_minor=np.zeros(1), position_covariance=np.zeros((1, 6)))
-    >>> table = pencil_table([one, one])
-    >>> table["w0"], table["pos_cov"].shape
-    (array([4., 4.]), (2, 6))
+    ...               var_major=np.zeros(1), var_minor=np.zeros(1), shape=np.zeros((1, 4)))
+    >>> table = GrowingTable()
+    >>> table.append(one)
+    >>> table.append(one)
+    >>> table.columns()["w0"], table.columns()["shape"].shape
+    (array([4., 4.]), (2, 4))
     """
-    if len(parts) == 1:
-        return {key: getattr(parts[0], field) for key, field in PENCIL_KEYS.items()}
-    return {key: np.concatenate([getattr(part, field) for part in parts]) for key, field in PENCIL_KEYS.items()}
+
+    def __init__(self) -> None:
+        self.rows = 0
+        self._columns: dict[str, np.ndarray] = {}
+
+    def append(self, pencils: Pencils) -> None:
+        """Put the pencils of a range after those already in the table."""
+        if not self._columns:
+            # the arrays of the first range serve as they are: most sources have one range
+            self._columns = {name: getattr(pencils, name) for name in PENCIL_COLUMNS}
+            self.rows = len(pencils.w0)
+            return
+        first, self.rows = self.rows, self.rows + len(pencils.w0)
+        for name in PENCIL_COLUMNS:
+            column = self._columns[name]
+            if len(column) < self.rows:
+                larger = np.empty((max(self.rows, 2 * len(column)), *column.shape[1:]))
+                larger[:first] = column[:first]
+                self._columns[name] = column = larger
+            column[first:self.rows] = getattr(pencils, name)
+
+    def columns(self) -> dict[str, np.ndarray]:
+        """The columns :data:`PENCIL_COLUMNS` of the pencils appended so far."""
+        return {name: column[:self.rows] for name, column in self._columns.items()}
 
 
 # ---------------------------------------------------------------------------
-# 4. Screen
+# 5. Screen
 # ---------------------------------------------------------------------------
 
 def compress_screen(elements: SpectralLightElements, segments: Segments, config: PromptConfig) -> dict[str, np.ndarray]:
-    """The coarse pencils of the screen of the OMs, with their parents (step 4).
+    """The coarse pencils of the screen of the OMs, with their parents (step 5).
 
     Parameters
     ----------
@@ -452,7 +470,7 @@ def compress_screen(elements: SpectralLightElements, segments: Segments, config:
     >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0, beta=1.0)
     >>> elements = track.to_elements(step_m=0.5)
     >>> table = compress_screen(elements, Segments.of_elements(elements), PromptConfig())
-    >>> parents = table["hierarchy_parent"] == ROOT_PARENT
+    >>> parents = table["parent_rows"][:-1]
     >>> bool(np.isclose(table["w0"][parents].sum(), elements.coefficient0.sum(), rtol=1e-12))
     True
     """

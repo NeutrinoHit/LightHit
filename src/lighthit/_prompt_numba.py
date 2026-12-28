@@ -81,8 +81,9 @@ Method
    on the plane normal to :math:`\hat d` and diagonalised there, which gives
    the major axis and the variances along the two axes (rad\ :sup:`2`); the
    position covariance.
-5. **Shape** (:func:`pencil_shape`): the minor axis and the position
-   covariance projected on the two axes, used by every OM.
+5. **Shape** (:func:`pencil_shape`): the position covariance projected on
+   the major and the minor axis, used by every OM. The six components of the
+   covariance are not kept.
 
 :func:`min_distance_to_segments` gives the distance from every OM to the
 nearest element; the route uses it to choose the OMs it computes.
@@ -172,8 +173,8 @@ class Pencils(NamedTuple):
         Major axis of the direction spread, normal to ``direction``.
     var_major, var_minor : (P,) arrays
         Variances of the direction along the major and minor axes, rad^2.
-    position_covariance : (P, 6) array
-        Position covariance ``xx yy zz xy xz yz``, m^2.
+    shape : (P, 4) array
+        Position spread on the two axes, m^2 (:func:`pencil_shape`).
     """
     position: np.ndarray
     direction: np.ndarray
@@ -183,7 +184,24 @@ class Pencils(NamedTuple):
     major: np.ndarray
     var_major: np.ndarray
     var_minor: np.ndarray
-    position_covariance: np.ndarray
+    shape: np.ndarray
+
+
+class PixelTree(NamedTuple):
+    """Pencils of two pixel sizes in preorder: every parent is followed by its children.
+
+    Attributes
+    ----------
+    pencils : Pencils
+    parent_rows : (K + 1,) int64 array
+        Rows of the parents, then the number of rows: the children of parent
+        ``k`` are the rows ``parent_rows[k] + 1 .. parent_rows[k + 1] - 1``.
+    parent_time_var : (K,) array
+        Variance of the times of the children about their parent, ns^2.
+    """
+    pencils: Pencils
+    parent_rows: np.ndarray
+    parent_time_var: np.ndarray
 
 
 # ---------------------------------------------------------------------------
@@ -594,7 +612,7 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
       the major axis :math:`\cos\psi\,\hat e_1 + \sin\psi\,\hat e_2`;
     * the position covariance
       :math:`\langle\mathbf p\mathbf p^T\rangle - \langle\mathbf p\rangle\langle\mathbf p\rangle^T`
-      (diagonal clipped at 0).
+      (diagonal clipped at 0) on the two axes (:func:`pencil_shape`).
 
     Parameters
     ----------
@@ -733,7 +751,8 @@ def _pencils_from_sums(sums):
         position_covariance[pencil, 4] = row[19] / w - mx * mz
         position_covariance[pencil, 5] = row[20] / w - my * mz
         pencil += 1
-    return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, position_covariance)
+    shape = pencil_shape(direction, major, position_covariance)
+    return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, shape)
 
 
 @njit(cache=True, nogil=True)
@@ -755,36 +774,39 @@ def hierarchy_keys(keys, face, ratio):
 
 
 @njit(cache=True, nogil=True)
-def hierarchy_pencils(keys, moments, order, ratio, root, tiny_light, tolerance):
+def hierarchy_pencils(keys, moments, order, ratio, tiny_light, tolerance):
     """Sum child moments into parents in pixel order and emit both in preorder.
 
     Keys from hierarchy_keys and their sort order are dimensionless. The
-    root marker identifies a parent. Its time variance in ns squared is
-    sum(w (t - mean)**2) divided by its weight, floored at tiny_light in
-    photon nm. The relative tolerance checks conservation of emission.
+    time variance of a parent in ns squared is sum(w (t - mean)**2) divided
+    by its weight, floored at tiny_light in photon nm. The relative
+    tolerance checks conservation of emission. Returns a PixelTree.
 
     >>> rows = np.zeros((2, N_PENCIL_MOMENTS))
     >>> rows[:, 0] = rows[:, 8] = 1.
     >>> rows[:, 5] = [1., 3.]
-    >>> tree = hierarchy_pencils(np.arange(2), rows, np.arange(2), 2, -2, 1e-300, 1e-10)
-    >>> tree[0].w0.tolist(), tree[3].tolist()
-    ([2.0, 1.0, 1.0], [1.0, 0.0, 0.0])
+    >>> tree = hierarchy_pencils(np.arange(2), rows, np.arange(2), 2, 1e-300, 1e-10)
+    >>> tree.pencils.w0.tolist(), tree.parent_rows.tolist(), tree.parent_time_var.tolist()
+    ([2.0, 1.0, 1.0], [0, 3], [1.0])
     """
     size = ratio * ratio
     count = 0
+    parent_count = 0
     previous = -1
     for i in order:
         if moments[i, 0] > 0.:
             parent = keys[i] // size
             count += 1 + int(parent != previous)
+            parent_count += int(parent != previous)
             previous = parent
     sums = np.zeros((count, N_PENCIL_MOMENTS))
-    parents = np.empty(count, np.int64)
-    following = np.empty(count, np.int64)
-    variance = np.zeros(count)
+    parent_rows = np.empty(parent_count + 1, np.int64)
+    parent_rows[parent_count] = count
+    variance = np.zeros(parent_count)
     previous = -1
     row = 0
     first = 0
+    parent_count = 0
     for i in order:
         if moments[i, 0] <= 0.:
             continue
@@ -792,45 +814,66 @@ def hierarchy_pencils(keys, moments, order, ratio, root, tiny_light, tolerance):
         if parent != previous:
             previous = parent
             first = row
-            parents[first] = root
+            parent_rows[parent_count] = row
+            parent_count += 1
             row += 1
-        parents[row] = first
-        following[row] = row + 1
-        following[first] = row + 1
         for m in range(N_PENCIL_MOMENTS):
             sums[first, m] += moments[i, m]
             sums[row, m] = moments[i, m]
         row += 1
     pencils = _pencils_from_sums(sums)
-    first = 0
-    while first < count:
+    for k in range(parent_count):
+        first = parent_rows[k]
         total = 0.
-        for child in range(first + 1, following[first]):
+        for child in range(first + 1, parent_rows[k + 1]):
             total += pencils.w0[child]
             offset = pencils.time[child] - pencils.time[first]
-            variance[first] += pencils.w0[child] * (offset * offset)
+            variance[k] += pencils.w0[child] * (offset * offset)
         if abs(total - pencils.w0[first]) > tolerance * pencils.w0[first]:
             raise ValueError("coarse angular hierarchy does not conserve emission")
-        variance[first] /= max(pencils.w0[first], tiny_light)
-        first = following[first]
-    return pencils, parents, following, variance
+        variance[k] /= max(pencils.w0[first], tiny_light)
+    return PixelTree(pencils, parent_rows, variance)
 
 
 # ---------------------------------------------------------------------------
 # 5. Shape of a pencil
 # ---------------------------------------------------------------------------
 
+@njit(cache=True, nogil=True, inline="always")
+def minor_axis(dx: float, dy: float, dz: float, ax: float, ay: float, az: float) -> tuple:
+    r"""Minor axis :math:`\hat b = \hat d\times\hat a` of a pencil (step 5).
+
+    Computed where it is needed: kept for every pencil it would take 24 bytes.
+
+    Parameters
+    ----------
+    dx, dy, dz : float
+        Direction :math:`\hat d`.
+    ax, ay, az : float
+        Major axis :math:`\hat a`.
+
+    Returns
+    -------
+    tuple of float
+
+    Example
+    -------
+    >>> minor_axis(dx=0.0, dy=0.0, dz=1.0, ax=1.0, ay=0.0, az=0.0)
+    (0.0, 1.0, 0.0)
+    """
+    return dy * az - dz * ay, dz * ax - dx * az, dx * ay - dy * ax
+
+
 @njit(cache=True, nogil=True)
 def pencil_shape(direction: np.ndarray, major: np.ndarray, position_covariance: np.ndarray) -> np.ndarray:
-    r"""Minor axis and the position covariance on the two axes of every pencil (step 5).
+    r"""The position covariance on the two axes of every pencil (step 5).
 
     With the major axis :math:`\hat a`, the minor axis
-    :math:`\hat b = \hat d\times\hat a` and the position covariance
-    :math:`\Sigma`, the columns are
+    :math:`\hat b = \hat d\times\hat a` (:func:`minor_axis`) and the
+    position covariance :math:`\Sigma`, the columns are
 
-    ``0-2``: :math:`\hat b`; ``3``: :math:`\hat a^T\Sigma\hat a`;
-    ``4``: :math:`\hat b^T\Sigma\hat b`; ``5``: :math:`\hat a^T\Sigma\hat b`;
-    ``6``: :math:`\operatorname{tr}\Sigma`.
+    ``0``: :math:`\hat a^T\Sigma\hat a`; ``1``: :math:`\hat b^T\Sigma\hat b`;
+    ``2``: :math:`\hat a^T\Sigma\hat b`; ``3``: :math:`\operatorname{tr}\Sigma`.
 
     An OM at the distance :math:`r` sees the position spread as the angular
     variances :math:`\hat a^T\Sigma\hat a/r^2`, ... (see
@@ -845,37 +888,32 @@ def pencil_shape(direction: np.ndarray, major: np.ndarray, position_covariance: 
 
     Returns
     -------
-    (P, 7) array
+    (P, 4) array
 
     Example
     -------
     >>> shape = pencil_shape(direction=np.array([[0.0, 0.0, 1.0]]), major=np.array([[1.0, 0.0, 0.0]]),
     ...     position_covariance=np.array([[4.0, 1.0, 9.0, 0.0, 0.0, 0.0]]))
     >>> shape[0].tolist()
-    [0.0, 1.0, 0.0, 4.0, 1.0, 0.0, 14.0]
+    [4.0, 1.0, 0.0, 14.0]
     """
-    prepared = np.empty((direction.shape[0], 7))
+    projected = np.empty((direction.shape[0], 4))
     for p in range(direction.shape[0]):
         ax, ay, az = major[p]
         dx, dy, dz = direction[p]
-        bx = dy * az - dz * ay
-        by = dz * ax - dx * az
-        bz = dx * ay - dy * ax
+        bx, by, bz = minor_axis(dx, dy, dz, ax, ay, az)
         cov = position_covariance[p]
-        prepared[p, 0] = bx
-        prepared[p, 1] = by
-        prepared[p, 2] = bz
-        prepared[p, 3] = (ax * (cov[0] * ax + cov[3] * ay + cov[4] * az)
-                          + ay * (cov[3] * ax + cov[1] * ay + cov[5] * az)
-                          + az * (cov[4] * ax + cov[5] * ay + cov[2] * az))
-        prepared[p, 4] = (bx * (cov[0] * bx + cov[3] * by + cov[4] * bz)
-                          + by * (cov[3] * bx + cov[1] * by + cov[5] * bz)
-                          + bz * (cov[4] * bx + cov[5] * by + cov[2] * bz))
-        prepared[p, 5] = (ax * (cov[0] * bx + cov[3] * by + cov[4] * bz)
-                          + ay * (cov[3] * bx + cov[1] * by + cov[5] * bz)
-                          + az * (cov[4] * bx + cov[5] * by + cov[2] * bz))
-        prepared[p, 6] = cov[0] + cov[1] + cov[2]
-    return prepared
+        projected[p, 0] = (ax * (cov[0] * ax + cov[3] * ay + cov[4] * az)
+                           + ay * (cov[3] * ax + cov[1] * ay + cov[5] * az)
+                           + az * (cov[4] * ax + cov[5] * ay + cov[2] * az))
+        projected[p, 1] = (bx * (cov[0] * bx + cov[3] * by + cov[4] * bz)
+                           + by * (cov[3] * bx + cov[1] * by + cov[5] * bz)
+                           + bz * (cov[4] * bx + cov[5] * by + cov[2] * bz))
+        projected[p, 2] = (ax * (cov[0] * bx + cov[3] * by + cov[4] * bz)
+                           + ay * (cov[3] * bx + cov[1] * by + cov[5] * bz)
+                           + az * (cov[4] * bx + cov[5] * by + cov[2] * bz))
+        projected[p, 3] = cov[0] + cov[1] + cov[2]
+    return projected
 
 
 # ---------------------------------------------------------------------------

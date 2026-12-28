@@ -285,3 +285,11 @@ open-addressed hash table and sorts only the distinct rows;
 {py:func}`~lighthit.cell_numbering.cell_index` numbers them in the order of
 `np.unique(key, axis=0)`. `tests/test_cell_numbering.py` compares the numbers
 with `np.unique` on 20,000 keys of eight columns: they are equal.
+
+The light sink of a shower of 200 TeV gives 43 million finest cells of 200 bytes
+each, and the keys of all of them at one more level would take another 2.8 GB.
+{py:func}`~lighthit.emission_cells.merge_sums` therefore numbers them with
+{py:func}`~lighthit.cell_numbering.order_of_appearance`: the keys are computed for
+blocks of $2^{18}$ cells, each block is numbered on its own, and only its distinct
+keys go into the common table. The numbers are those of one pass over all keys
+(`test_keys_computed_in_blocks_get_the_numbers_of_one_pass`).

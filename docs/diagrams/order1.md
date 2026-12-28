@@ -26,8 +26,14 @@ classDiagram
     major : np.ndarray
     var_major : np.ndarray
     var_minor : np.ndarray
-    position_covariance : np.ndarray
+    shape : np.ndarray
   }
+  class PixelTree {
+    pencils : Pencils
+    parent_rows : np.ndarray
+    parent_time_var : np.ndarray
+  }
+  PixelTree --> Pencils
   class _EmissionArrays {
     start_m : np.ndarray
     direction : np.ndarray
@@ -44,6 +50,10 @@ classDiagram
     origin_m : np.ndarray
     cells_per_axis : np.ndarray
     face : int
+  }
+  class GrowingTable {
+    append()
+    columns()
   }
   class GeometryIds {
     ids : np.ndarray
@@ -94,8 +104,7 @@ classDiagram
     radial_only : bool
   }
   class ParentPixels {
-    parent : np.ndarray
-    next_node : np.ndarray
+    rows : np.ndarray
     smoothing : float
     time_var : np.ndarray
     time_var_max : float
@@ -1166,10 +1175,13 @@ flowchart LR
     _prompt_numba__pencils_from_sums[_pencils_from_sums]
     _prompt_numba_hierarchy_keys[hierarchy_keys]
     _prompt_numba_hierarchy_pencils[hierarchy_pencils]
+    _prompt_numba_minor_axis[minor_axis]
     _prompt_numba_pencil_shape[pencil_shape]
     _prompt_numba_min_distance_to_segments[min_distance_to_segments]
   end
   subgraph prompt_pencils [prompt_pencils]
+    prompt_pencils_GrowingTable_append[GrowingTable.append]
+    prompt_pencils_GrowingTable_columns[GrowingTable.columns]
     prompt_pencils_prompt_pool[prompt_pool]
     prompt_pencils_compress[compress]
     prompt_pencils__emission_arrays[_emission_arrays]
@@ -1180,7 +1192,6 @@ flowchart LR
     prompt_pencils__hash_capacity[_hash_capacity]
     prompt_pencils__ring_nodes_deposited[_ring_nodes_deposited]
     prompt_pencils_range_cuts[range_cuts]
-    prompt_pencils_pencil_table[pencil_table]
     prompt_pencils_compress_screen[compress_screen]
   end
   subgraph _receiver_angle_cells [_receiver_angle_cells]
@@ -1206,6 +1217,10 @@ flowchart LR
   end
   subgraph _receiver_first_groups [_receiver_first_groups]
     _receiver_first_groups__empty_table[_empty_table]
+    _receiver_first_groups__field_columns[_field_columns]
+    _receiver_first_groups__packed_cells[_packed_cells]
+    _receiver_first_groups__is_hit[_is_hit]
+    _receiver_first_groups__is_wide[_is_wide]
     _receiver_first_groups__group_slot[_group_slot]
     _receiver_first_groups__grow_groups[_grow_groups]
     _receiver_first_groups__group_row[_group_row]
@@ -1367,7 +1382,6 @@ flowchart LR
     receiver_first_atlas__checked_om[_checked_om]
     receiver_first_atlas__cubic_acceptance[_cubic_acceptance]
     receiver_first_atlas__check_covariance_rule[_check_covariance_rule]
-    receiver_first_atlas__pencil_shape[_pencil_shape]
     receiver_first_atlas__width_rule[_width_rule]
     receiver_first_atlas__parent_pixels[_parent_pixels]
     receiver_first_atlas_angular_rows[angular_rows]
@@ -1537,7 +1551,6 @@ flowchart LR
     receiver_prompt_smallest_screen_ratio[smallest_screen_ratio]
     receiver_prompt_check_screen[check_screen]
     receiver_prompt_fine_pencils[fine_pencils]
-    receiver_prompt_add_lookup_geometry[add_lookup_geometry]
     receiver_prompt_screened_order1[screened_order1]
     receiver_prompt_grouped_order1[grouped_order1]
     receiver_prompt_compiled_details[compiled_details]
@@ -1620,6 +1633,7 @@ flowchart LR
   end
   _jit_njit([_jit.njit])
   _jit_prange([_jit.prange])
+  _memory_map_in_order([_memory.map_in_order])
   _portable_same_values([_portable.same_values])
   _receiver_band_first_GroupColumns([_receiver_band_first.GroupColumns])
   _receiver_band_first_GroupReading([_receiver_band_first.GroupReading])
@@ -1664,6 +1678,7 @@ flowchart LR
   _prompt_numba__occupied_bins --> _jit_njit
   _prompt_numba__pencils_from_sums --> _jit_njit
   _prompt_numba__pencils_from_sums --> _prompt_numba_normal_plane
+  _prompt_numba__pencils_from_sums --> _prompt_numba_pencil_shape
   _prompt_numba__pieces_of --> _jit_njit
   _prompt_numba__subsegment_point --> _jit_njit
   _prompt_numba_compress_subsegments --> _jit_njit
@@ -1684,8 +1699,10 @@ flowchart LR
   _prompt_numba_hierarchy_pencils --> _prompt_numba__pencils_from_sums
   _prompt_numba_min_distance_to_segments --> _jit_njit
   _prompt_numba_min_distance_to_segments --> _jit_prange
+  _prompt_numba_minor_axis --> _jit_njit
   _prompt_numba_normal_plane --> _jit_njit
   _prompt_numba_pencil_shape --> _jit_njit
+  _prompt_numba_pencil_shape --> _prompt_numba_minor_axis
   _prompt_numba_subsegment_cells --> _jit_njit
   _prompt_numba_subsegment_cells --> _prompt_numba__cell_number
   _prompt_numba_subsegment_cells --> _prompt_numba__pieces_of
@@ -1750,6 +1767,7 @@ flowchart LR
   _receiver_emission_geometry_share_pencil_geometry --> _receiver_emission_geometry_exact_pencil_geometry_ids
   _receiver_first_groups__add_geometry --> _jit_njit
   _receiver_first_groups__add_nodes --> _jit_njit
+  _receiver_first_groups__add_nodes --> _receiver_first_groups__field_columns
   _receiver_first_groups__add_nodes --> _receiver_first_groups__group_row
   _receiver_first_groups__add_nodes --> _receiver_first_groups__grow_groups
   _receiver_first_groups__add_nodes --> _receiver_first_groups_angle_cell
@@ -1761,6 +1779,8 @@ flowchart LR
   _receiver_first_groups__angle_of_group --> _jit_njit
   _receiver_first_groups__cell_means --> _jit_njit
   _receiver_first_groups__cell_means --> _receiver_first_groups__angle_of_group
+  _receiver_first_groups__cell_means --> _receiver_first_groups__field_columns
+  _receiver_first_groups__cell_means --> _receiver_first_groups__is_hit
   _receiver_first_groups__emit_cubature --> _jit_njit
   _receiver_first_groups__emit_cubature --> _receiver_acceptance_moments_rotate_weights_into
   _receiver_first_groups__emit_cubature --> _receiver_first_groups__set_node
@@ -1772,26 +1792,33 @@ flowchart LR
   _receiver_first_groups__empty_nodes --> _jit_njit
   _receiver_first_groups__empty_store --> _jit_njit
   _receiver_first_groups__empty_table --> _jit_njit
+  _receiver_first_groups__field_columns --> _jit_njit
   _receiver_first_groups__find_geometry --> _jit_njit
   _receiver_first_groups__find_geometry --> _receiver_first_groups__separation
   _receiver_first_groups__find_geometry --> _receiver_first_groups_pencil_geometry
   _receiver_first_groups__group_row --> _jit_njit
   _receiver_first_groups__group_row --> _receiver_first_groups__group_slot
+  _receiver_first_groups__group_row --> _receiver_first_groups__packed_cells
   _receiver_first_groups__group_slot --> _jit_njit
   _receiver_first_groups__group_slot --> _receiver_emission_geometry_mix_bits
   _receiver_first_groups__group_summary --> _jit_njit
   _receiver_first_groups__group_summary --> _receiver_first_groups__angle_of_group
   _receiver_first_groups__grow_groups --> _jit_njit
   _receiver_first_groups__grow_groups --> _receiver_first_groups__group_slot
+  _receiver_first_groups__is_hit --> _jit_njit
+  _receiver_first_groups__is_wide --> _jit_njit
+  _receiver_first_groups__packed_cells --> _jit_njit
   _receiver_first_groups__regroup --> _jit_njit
   _receiver_first_groups__regroup --> _receiver_first_groups__add_nodes
-  _receiver_first_groups__regroup --> _receiver_first_groups__cell_means
   _receiver_first_groups__regroup --> _receiver_first_groups__emit_cubature
   _receiver_first_groups__regroup --> _receiver_first_groups__emit_group
   _receiver_first_groups__regroup --> _receiver_first_groups__emit_two_angles
   _receiver_first_groups__regroup --> _receiver_first_groups__empty_nodes
   _receiver_first_groups__regroup --> _receiver_first_groups__empty_table
+  _receiver_first_groups__regroup --> _receiver_first_groups__field_columns
   _receiver_first_groups__regroup --> _receiver_first_groups__group_summary
+  _receiver_first_groups__regroup --> _receiver_first_groups__is_hit
+  _receiver_first_groups__regroup --> _receiver_first_groups__is_wide
   _receiver_first_groups__separation --> _jit_njit
   _receiver_first_groups__set_node --> _jit_njit
   _receiver_first_groups__shared_geometry --> _jit_njit
@@ -1803,14 +1830,17 @@ flowchart LR
   _receiver_first_groups_angle_cell --> _jit_njit
   _receiver_first_groups_angle_cell --> _receiver_angle_cells_theta_cell
   _receiver_first_groups_angular_spread --> _jit_njit
+  _receiver_first_groups_angular_spread --> _prompt_numba_minor_axis
   _receiver_first_groups_parent_stands --> _jit_njit
   _receiver_first_groups_pencil_frame --> _jit_njit
   _receiver_first_groups_pencil_geometry --> _jit_njit
   _receiver_first_groups_pencil_groups --> _jit_njit
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__add_pencil
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__all_late
+  _receiver_first_groups_pencil_groups --> _receiver_first_groups__cell_means
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__empty_store
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__empty_table
+  _receiver_first_groups_pencil_groups --> _receiver_first_groups__field_columns
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__find_geometry
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__group_row
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__grow_groups
@@ -2066,11 +2096,11 @@ flowchart LR
   prompt_pencils__cell_grid --> prompt_pencils__piece_length_m
   prompt_pencils__compress_range --> prompt_pencils__hash_capacity
   prompt_pencils__ring_nodes_deposited --> prompt_pencils__piece_length_m
+  prompt_pencils_compress --> _memory_map_in_order
   prompt_pencils_compress --> prompt_pencils__cell_grid
   prompt_pencils_compress --> prompt_pencils__emission_arrays
   prompt_pencils_compress --> prompt_pencils__ring_nodes_deposited
   prompt_pencils_compress --> prompt_pencils__sorted_pieces
-  prompt_pencils_compress --> prompt_pencils_pencil_table
   prompt_pencils_compress --> prompt_pencils_prompt_pool
   prompt_pencils_compress --> prompt_pencils_range_cuts
   prompt_pencils_compress --> prompt_thread_count
@@ -2160,7 +2190,6 @@ flowchart LR
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__check_covariance_rule
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__cubic_acceptance
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__parent_pixels
-  receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__pencil_shape
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__width_rule
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas_theta_cells
   receiver_first_atlas_FirstEntryAtlas_load --> phase_functions_phase_from_options
@@ -2195,7 +2224,6 @@ flowchart LR
   receiver_first_atlas__job_contract --> phase_functions_phase_record
   receiver_first_atlas__job_contract --> receiver_first_atlas_builder_fingerprint
   receiver_first_atlas__parent_pixels --> _receiver_first_groups_ParentPixels
-  receiver_first_atlas__pencil_shape --> _prompt_numba_pencil_shape
   receiver_first_atlas__width_rule --> _receiver_first_groups_WidthRule
   receiver_first_atlas__width_rule --> _receiver_screening_inverse_angle_rule
   receiver_first_atlas__width_rule --> receiver_first_atlas_normal_rule
@@ -2348,17 +2376,15 @@ flowchart LR
   receiver_prompt_FirstEntryPrompt_screening_source --> _receiver_screening_inverse_angle_rule
   receiver_prompt_FirstEntryPrompt_screening_source --> receiver_first_atlas_theta_cells
   receiver_prompt_FirstEntryPrompt_screening_source --> receiver_prompt_covariance_tolerance
-  receiver_prompt_add_lookup_geometry --> _prompt_numba_pencil_shape
-  receiver_prompt_add_lookup_geometry --> _receiver_emission_geometry_share_pencil_geometry
   receiver_prompt_batch_rows --> receiver_prompt_batch_numerics
   receiver_prompt_check_screen --> receiver_prompt_smallest_screen_ratio
   receiver_prompt_fine_pencils --> prompt_pencils_compress
+  receiver_prompt_grouped_order1 --> _receiver_emission_geometry_share_pencil_geometry
   receiver_prompt_grouped_order1 --> _receiver_prompt_numba_Budget
   receiver_prompt_grouped_order1 --> _receiver_prompt_numba_OMs
   receiver_prompt_grouped_order1 --> _receiver_prompt_numba_empty_batch
   receiver_prompt_grouped_order1 --> prompt_timed
   receiver_prompt_grouped_order1 --> receiver_first_spectral_checked_edges
-  receiver_prompt_grouped_order1 --> receiver_prompt_add_lookup_geometry
   receiver_prompt_grouped_order1 --> receiver_prompt_band_time_budget
   receiver_prompt_grouped_order1 --> receiver_prompt_batch_rows
   receiver_prompt_grouped_order1 --> receiver_prompt_check_receivers
@@ -2374,7 +2400,6 @@ flowchart LR
   receiver_prompt_screen_on_threads --> prompt_thread_count
   receiver_prompt_screened_order1 --> prompt_pencils_compress_screen
   receiver_prompt_screened_order1 --> prompt_timed
-  receiver_prompt_screened_order1 --> receiver_prompt_add_lookup_geometry
   receiver_prompt_screened_order1 --> receiver_prompt_first_entry_backend
   receiver_prompt_screened_order1 --> receiver_prompt_read_one_by_one
   receiver_prompt_screened_order1 --> receiver_segment_Order1Result

@@ -129,6 +129,15 @@ def test_insufficient_memory_retains_the_canonical_time_interpolator(atlas,tmp_p
     np.testing.assert_array_equal(after.bins,before.bins)
 
 
+@pytest.mark.parametrize('spare_bytes,copied',[(0,True),(-16,False)])
+def test_time_rows_are_copied_only_into_a_sixteenth_of_the_free_memory(atlas,tmp_path,monkeypatch,spare_bytes,copied):
+    import lighthit._memory as memory
+    atlas.save(tmp_path);data=FirstEntryAtlas.load(tmp_path)
+    copies=data.hit_cdf.nbytes+data.miss_cdf.nbytes
+    monkeypatch.setattr(memory,'available_bytes',lambda:16*copies+spare_bytes)
+    assert (data.time_rows(np.ones((2,len(data.radii_m)),bool)) is not None)==copied
+
+
 def test_concurrent_time_rows_match_the_canonical_interpolator(atlas,tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -185,7 +194,7 @@ def _pencils(angles,variance=0.):
     major=np.stack((np.cos(angles),np.zeros(n),-np.sin(angles)),axis=1)
     return dict(position=np.zeros((n,3)),direction=directions,major=major,
         w0=np.full(n,1./n),w2=np.full(n,-1./n),time=np.zeros(n),
-        var_major=np.full(n,variance),var_minor=np.full(n,variance),pos_cov=np.zeros((n,6)))
+        var_major=np.full(n,variance),var_minor=np.full(n,variance),shape=np.zeros((n,4)))
 
 
 @pytest.mark.parametrize('radial_only',[False,True])
@@ -256,14 +265,13 @@ def test_pencils_outside_the_atlas_radii_are_skipped_and_counted(atlas):
 
 def test_coarse_hierarchy_uses_parent_or_children_once(atlas):
     p=_pencils([0.,-.01,.01],variance=.001)
-    parent=np.array([-2,0,0]);next_node=np.array([3,2,3])
     for receiver,expected in [(np.array([0.,0.,3.]),[False,True,True]),
                               (np.array([3.,0.,0.]),[True,False,False])]:
         selected=np.array(expected)
         assert np.array([1.,.3,.7])[selected].sum()==pytest.approx(1.)
         from lighthit.prompt import PromptConfig
         config=PromptConfig()
-        p['hierarchy_parent']=parent;p['next_node']=next_node
+        p['parent_rows']=np.array([0,3])
         arguments=(p,receiver,np.array([0.,0.,1.]),np.array([.3,.5,.2,-.05]),config)
         explicit=atlas.pencil_groups(*arguments,selected=selected).groups
         integrated=atlas.pencil_groups(*arguments).groups

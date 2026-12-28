@@ -116,6 +116,19 @@ def test_components_share_one_clock_and_stored_sources_move_it_by_whole_bins():
     a.shifts(clock)
 
 
+def test_released_cells_leave_the_result_and_not_the_sources():
+    plan = StreamPlan.of(kernel(), [0., 0., 0.], components=2)
+    steps = shower(seed=2)
+    result = stream_elements(plan, steps, np.arange(len(steps.length_m)) % 2)
+    kept = streamed_showers(plan, result)
+    released = streamed_showers(plan, result, release_cells=True)
+    assert result["cell_key"] == result["cell_sums"] == [None, None]
+    for one, other in zip(kept, released):
+        for name in ("start_m", "direction", "coefficient0", "coefficient2", "start_ns", "uid"):
+            np.testing.assert_array_equal(getattr(one.elements, name), getattr(other.elements, name))
+        assert one.info == other.info
+
+
 def test_plan_and_streamed_checks():
     k = kernel()
     plan = StreamPlan.of(k, [0., 0., 0.])
@@ -207,6 +220,11 @@ def test_a_streamed_muon_keeps_its_own_steps_and_labels_the_cells_by_family():
         streamed_sources(plan, result)
     with pytest.raises(ValueError, match="not daughters"):
         streamed_sources(plan, result, muons={0: (table[:2], 1)})
+    # the released cells give the same elements and families
+    (released,) = streamed_sources(plan, result, muons={0: (table, 1)}, release_cells=True)
+    assert result["cell_key"] == result["cell_sums"] == [None]
+    for name in ("start_m", "direction", "coefficient0", "uid"):
+        np.testing.assert_array_equal(getattr(released.elements, name), getattr(source.elements, name))
 
 
 def test_stored_muon_cells_equal_those_of_the_sink():

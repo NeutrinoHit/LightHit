@@ -960,8 +960,8 @@ class StreamedMuon(StreamedShower):
     primary_uid: int = 0
 
 
-def streamed_showers(plan: StreamPlan, result: dict, *,
-                      labels: list[str] | None = None) -> list[StreamedShower | None]:
+def streamed_showers(plan: StreamPlan, result: dict, *, labels: list[str] | None = None,
+                     release_cells: bool = False) -> list[StreamedShower | None]:
     """One :class:`StreamedShower` per component of a sink result (one event clock).
 
     The same as :func:`streamed_sources` for an event without muons.
@@ -974,6 +974,8 @@ def streamed_showers(plan: StreamPlan, result: dict, *,
         The direct light, earliest arrivals and cell sums from the sink.
     labels : list of str, optional
         One label per component.
+    release_cells : bool
+        Take the cells out of ``result`` as they are merged (:func:`streamed_sources`).
 
     Returns
     -------
@@ -987,13 +989,14 @@ def streamed_showers(plan: StreamPlan, result: dict, *,
     >>> streamed_showers(plan, plan.empty_result())
     [None]
     """
-    return streamed_sources(plan, result, labels=labels)
+    return streamed_sources(plan, result, labels=labels, release_cells=release_cells)
 
 
 # Warm assembly of the 1 TeV muon source: 0.2203 s wall time.
 # NUMBA_NUM_THREADS=4 python scripts/route_speed/muon_stream.py mu1 OUTDIR 4
 def streamed_sources(plan: StreamPlan, result: dict, *, labels: list[str] | None = None,
-                     muons: dict[int, MuonComponent] | None = None) -> list[StreamedShower | None]:
+                     muons: dict[int, MuonComponent] | None = None,
+                     release_cells: bool = False) -> list[StreamedShower | None]:
     """One source per component of a sink result, all on one event clock.
 
     ``muons`` maps a component to a :class:`MuonComponent` (or the tuple
@@ -1013,6 +1016,13 @@ def streamed_sources(plan: StreamPlan, result: dict, *, labels: list[str] | None
         One label per component.
     muons : dict of int to MuonComponent, optional
         Full or primary-and-daughter particle table and primary uid per muon component.
+    release_cells : bool
+        Take the finest cells out of ``result`` as they are used, so that
+        their memory is free for the next component and the transport: 200
+        bytes per cell, 12 GB for the 60 million cells of a tau neutrino of
+        200 TeV. The keys of all components go first, but for the family;
+        the sums of a component go once it is merged. ``result`` then holds
+        None in their place and cannot be read again.
 
     Returns
     -------
@@ -1039,8 +1049,15 @@ def streamed_sources(plan: StreamPlan, result: dict, *, labels: list[str] | None
 
     # 5. Merge each component's cells and attach any primary muon steps.
     muons = dict(muons or {})
-    return [_streamed_component(plan, result, k, clock=clock, labels=labels, muon=muons.get(k))
-            for k in range(plan.components)]
+    if release_cells:
+        for k in range(plan.components):
+            result["cell_key"][k] = result["cell_key"][k][:, 7:8].copy()  # the family, all that the merge reads
+    sources = []
+    for k in range(plan.components):
+        sources.append(_streamed_component(plan, result, k, clock=clock, labels=labels, muon=muons.get(k)))
+        if release_cells:
+            result["cell_key"][k] = result["cell_sums"][k] = None
+    return sources
 
 
 class MuonComponent(NamedTuple):

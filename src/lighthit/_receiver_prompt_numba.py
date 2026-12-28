@@ -364,12 +364,10 @@ def full_spectrum_screen(positions, looks, origins, targets, source, charge):
     2 radii (``log_radii``), 9 angles, 2 fields and 10 moments; the miss table
     33 angles.
 
-    >>> from lighthit._prompt_numba import pencil_shape
     >>> from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
     >>> direction, major = np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]])
     >>> pencils = SourcePencils(position=np.zeros((1, 3)), direction=direction, w0=np.ones(1), w2=np.zeros(1),
-    ...     clocks=np.zeros(1), major=major, var_major=np.zeros(1), var_minor=np.zeros(1),
-    ...     shape=pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6))))
+    ...     clocks=np.zeros(1), major=major, var_major=np.zeros(1), var_minor=np.zeros(1), shape=np.zeros((1, 4)))
     >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     >>> source = GroupSource(pencils=pencils, polynomial=np.array([1.0, 0.0, 0.0, 0.0]),
     ...     grid=CellGrid(R=0.216, speed_ref=0.22, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
