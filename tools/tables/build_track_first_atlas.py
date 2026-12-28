@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-r"""Build the order-1 atlas of a straight track: single-scattered light at one OM over impact radius, source position and arrival time.
+r"""Build the order-1 atlas of a straight track: light scattered once, at one OM.
+
+The rows run over the impact radius, the source position and the arrival time.
 
 Why
 ---
@@ -73,7 +75,7 @@ Method
 ------
 1. **Optics and grid.** Read the serialized model and first-entry geometry
    (:func:`optical_kernel`). The grid is the same for every radius in the
-   scaled variables :math:`x` and :math:`t` (:func:`grid_contract`).
+   scaled variables :math:`x` and :math:`t` (:func:`scaled_grid`).
 
    *Axial edges* (:func:`cone_axial_point`, :func:`axial_edges`). The
    emitter at :math:`u` sees the OM at the angle :math:`\tan\theta = \rho/u`
@@ -147,11 +149,12 @@ import numpy as np
 
 import lighthit as lh
 from lighthit._atomic import publish, report_line
+from lighthit.compact import digest as sha256_of_file
 from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon import track_first_primitive
 from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
 from lighthit.muon.track_first_atlas import (
-    AtlasQuery, TrackFirstAtlasStore, TrackFirstQueries, monomial_coefficients, orientation_nodes)
+    TrackFirstAtlasStore, TrackFirstQueries, monomial_coefficients, orientation_nodes)
 from lighthit.phase_functions import phase_record
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_vertex import ReceiverVertexConfig
@@ -283,6 +286,10 @@ MIN_CELLS = 16
 
 #: A progress line is written after every this many source cells.
 PROGRESS_EVERY_CELLS = 8
+
+#: Relative distance between the two copies of a row in :func:`row_view`. It
+#: only makes the two radii distinct: both copies hold the same data.
+NEIGHBOUR_OFFSET = 1e-9
 
 NUMERICS = KernelNumerics()
 GRID = TrackGridSettings()
@@ -631,7 +638,7 @@ def contract_record(kernel: "lh.TransportKernel", grid: ScaledGrid, *, time_step
     """
     settings = dict(
         format_version=1,
-        physics=physics_record(kernel, beta=beta, speed_m_per_ns=beta * C_VACUUM_M_PER_NS),
+        physics=physics_record(kernel, beta=beta),
         x_edges=grid.x_edges.tolist(), time_over_rho_edges=grid.time_over_rho_edges.tolist(),
         interpolation='linear positive normalized CDF; log row amplitude; exact cubic acceptance',
         reference_rho_m=GRID.reference_rho_m, near_front_time_step_at_reference_ns=time_step_ns,
@@ -642,38 +649,7 @@ def contract_record(kernel: "lh.TransportKernel", grid: ScaledGrid, *, time_step
     return GridContract(settings=settings, digest=digest)
 
 
-def grid_contract(kernel: "lh.TransportKernel", *, cells: int, time_step_ns: float, min_radius: float,
-                  max_time_ns: float, beta: float = 1.) -> GridContract:
-    r"""The scaled grid of the atlas and the record of its physics (step 1).
-
-    The grid is :func:`scaled_grid`, the record with its hash is
-    :func:`contract_record`.
-
-    Parameters
-    ----------
-    kernel : lighthit.TransportKernel
-        Kernel of :func:`optical_kernel`.
-    cells : int
-        Number of source cells in :math:`x`.
-    time_step_ns : float
-        Time step near the front at :math:`\rho_{\rm ref}`, ns.
-    min_radius : float
-        :math:`\rho_{\min}`, m.
-    max_time_ns : float
-        Largest time at :math:`\rho_{\min}`, ns.
-    beta : float
-        :math:`\beta` of the cone and of the emission clock.
-
-    Returns
-    -------
-    GridContract
-    """
-    grid = scaled_grid(kernel, cells=cells, time_step_ns=time_step_ns, min_radius=min_radius,
-                       max_time_ns=max_time_ns, beta=beta)
-    return contract_record(kernel, grid, time_step_ns=time_step_ns, max_time_ns=max_time_ns, beta=beta)
-
-
-def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns: float) -> dict:
+def physics_record(kernel: "lh.TransportKernel", *, beta: float) -> dict:
     r"""The physics of the rows as written into the manifest (step 1).
 
     The source is one unit of :math:`C_0` per metre with
@@ -686,8 +662,6 @@ def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns:
         Kernel of :func:`optical_kernel`.
     beta : float
         :math:`\beta`.
-    speed_m_per_ns : float
-        :math:`v = \beta c`, m/ns.
 
     Returns
     -------
@@ -710,7 +684,7 @@ def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns:
         wavelength_range_nm=kernel.config.wavelength_range_nm)
     tables = spectral_tables(local)
     return dict(
-        beta=beta, speed_m_per_ns=speed_m_per_ns, scattering_order=1,
+        beta=beta, speed_m_per_ns=beta * C_VACUUM_M_PER_NS, scattering_order=1,
         acceptance_alpha=np.asarray(kernel.acceptance()['alpha']).tolist(),
         effective_area_m2=float(kernel.detector.effective_area_m2[0]), **phase_record(kernel.medium.phase_function),
         spectral_nodes=len(local.wavelength.wavelength_nm), spectral_order=NUMERICS.spectral_order,
@@ -753,8 +727,7 @@ class BuiltRow:
 
 
 def build_row(kernel: "lh.TransportKernel", *, radius: float, x: np.ndarray, t: np.ndarray, beta: float,
-              speed_m_per_ns: float, progress: Callable[[int, int], None] | None = None,
-              workers: int = 1) -> BuiltRow:
+              progress: Callable[[int, int], None] | None = None, workers: int = 1) -> BuiltRow:
     r"""Order 1 at one impact radius for the ten looks, as monomial coefficients (step 2).
 
     The scaled edges become :math:`u_k = \rho x_k` and
@@ -772,8 +745,6 @@ def build_row(kernel: "lh.TransportKernel", *, radius: float, x: np.ndarray, t: 
         Edges of :math:`t = \tau/\rho`, ns/m.
     beta : float
         :math:`\beta`.
-    speed_m_per_ns : float
-        :math:`v = \beta c`, m/ns.
     progress : callable, optional
         Receives the completed and the total number of source cells.
     workers : int
@@ -786,7 +757,7 @@ def build_row(kernel: "lh.TransportKernel", *, radius: float, x: np.ndarray, t: 
     basis = orientation_nodes()
     rows = track_first_primitive.build_track_first_rows(
         kernel, rho_m=radius, orientations=basis.looks, beta=beta,
-        speed_m_per_ns=speed_m_per_ns, u_edges_m=radius * x, tau_edges_ns=radius * t,
+        speed_m_per_ns=beta * C_VACUUM_M_PER_NS, u_edges_m=radius * x, tau_edges_ns=radius * t,
         progress=progress, workers=workers)
     return BuiltRow(coefficients=monomial_coefficients(rows, basis), metadata=rows[0].metadata)
 
@@ -809,17 +780,14 @@ class RowPair(TrackFirstQueries):
     cdf_right: list
 
 
-def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np.ndarray,
-              look: np.ndarray, u_1_m: float, u_2_m: float, tau_edges_ns: np.ndarray, *,
-              radial_time_origin_ns: float = 0.) -> AtlasQuery:
-    r"""Order 1 of the source :math:`[u_1, u_2]` read from one row, before the atlas is complete.
+def row_view(row: dict, radius: float, *, x: np.ndarray, t: np.ndarray, powers: np.ndarray) -> RowPair:
+    r"""One row that answers the queries of the atlas at its own radius, before the atlas is complete.
 
     ``TrackFirstAtlas.query`` interpolates between two stored radii. Here
     the row is presented as both neighbours, at :math:`\rho` and at
-    :math:`\rho(1 + 10^{-9})`, and queried at :math:`\rho`: the radial
-    weight of the second copy is zero, so the result tests the accuracy in
-    :math:`u`, time and look of this row alone. The offset only makes the
-    two radii distinct; both copies hold the same data.
+    :math:`\rho(1 + \epsilon)`, :math:`\epsilon` = ``NEIGHBOUR_OFFSET``. At
+    :math:`\rho` the radial weight of the second copy is zero, so a query
+    tests the accuracy in :math:`u`, time and look of this row alone.
 
     Parameters
     ----------
@@ -827,28 +795,22 @@ def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np
         Coefficients of :class:`BuiltRow`.
     radius : float
         :math:`\rho`, m.
-    x, t : arrays
-        Scaled edges of the atlas.
+    x : (K + 1,) array
+        Edges of :math:`x = u/\rho`.
+    t : (M + 1,) array
+        Edges of :math:`t = \tau/\rho`, ns/m.
     powers : (10, 2) int array
         Monomial powers of ``orientation_nodes``.
-    look : (3,) array
-        Unit look of the OM in the frame of the track.
-    u_1_m, u_2_m : float
-        :math:`u_1 \le u_2`, m.
-    tau_edges_ns : (M' + 1,) array
-        Time bin edges in :math:`\tau`, ns.
-    radial_time_origin_ns : float
-        :math:`T_0` of ``TrackFirstAtlas.query``, ns.
 
     Returns
     -------
-    lighthit.muon.track_first_atlas.AtlasQuery
-        ``(charge_pe, bins_pe)``.
+    RowPair
+        Its ``query(radius, look, u_1_m, u_2_m, tau_edges_ns)`` is that of
+        the atlas; it is defined at ``radius`` only.
     """
-    view = RowPair(
-        radii_m=np.array([radius, radius * (1 + 1e-9)]), x_edges=x, time_over_rho_edges=t, powers=powers,
-        metadata={'causal_zero_before_tau0': True}, **{key: [value, value] for key, value in row.items()})
-    return view.query(radius, look, u_1_m, u_2_m, tau_edges_ns, radial_time_origin_ns=radial_time_origin_ns)
+    return RowPair(radii_m=np.array([radius, radius * (1 + NEIGHBOUR_OFFSET)]), x_edges=x, time_over_rho_edges=t,
+                   powers=powers, metadata={'causal_zero_before_tau0': True},
+                   **{key: [value, value] for key, value in row.items()})
 
 
 def check_look() -> np.ndarray:
@@ -873,6 +835,17 @@ def check_intervals(x_cone: float) -> list:
     """
     through, across, after = ROW_CHECK.intervals_x
     return [through, (x_cone + across[0], x_cone + across[1]), (x_cone + after[0], x_cone + after[1])]
+
+
+def check_time_edges_ns(interval: int) -> np.ndarray:
+    r"""The time edges of the row check number ``interval``, ns; each check has its own offset.
+
+    Examples
+    --------
+    >>> check_time_edges_ns(0)[:2].tolist(), check_time_edges_ns(1)[:2].tolist()
+    ([-5.0, 0.0], [-4.63, 0.37])
+    """
+    return np.arange(*ROW_CHECK.time_edges_ns) + ROW_CHECK.time_offset_ns * interval
 
 
 def check_geometry(kernel: "lh.TransportKernel", query: Callable, radius: float, x_cone: float, *,
@@ -918,12 +891,11 @@ def check_geometry(kernel: "lh.TransportKernel", query: Callable, radius: float,
     """
     look = check_look()
     intervals = check_intervals(x_cone)
-    start, stop, step = ROW_CHECK.time_edges_ns
     result = []
     for j, (x_1, x_2) in enumerate(intervals):
         u_1_m = x_1 * radius
         u_2_m = x_2 * radius
-        edges = np.arange(start, stop, step) + ROW_CHECK.time_offset_ns * j
+        edges = check_time_edges_ns(j)
         direct = track_first_primitive.build_track_first_rows(
             kernel, rho_m=radius, orientations=[look], beta=beta, speed_m_per_ns=beta * C_VACUUM_M_PER_NS,
             u_edges_m=[u_1_m, u_2_m], tau_edges_ns=edges)[0]
@@ -942,11 +914,6 @@ def check_geometry(kernel: "lh.TransportKernel", query: Callable, radius: float,
             reference_charge=reference_charge, charge_relative_error=charge_relative_error,
             bins_l1_relative=bins_l1_relative, reference_cpu_s=direct.metadata['build_cpu_s']))
     return result
-
-
-def sha256_of_file(path: Path) -> str:
-    """SHA256 of the content of a file, as hexadecimal digits."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def link_or_copy(source: Path, target: Path) -> None:
@@ -1065,85 +1032,6 @@ def place_verified_row(source: Path, target: Path, sha256: str) -> None:
         temporary.unlink()
         raise ValueError('placed row checksum differs')
     os.replace(temporary, target)
-
-
-def join_row(built: ParallelRow, output: Path) -> None:
-    """Place a verified child row into the atlas directory in one rename.
-
-    A row already there must have the same SHA256. Otherwise the row is
-    linked (or copied) under a temporary name, verified again and renamed.
-    """
-    place_verified_row(built.source, output / built.record['file'], built.record['sha256'])
-
-
-def save_rows(manifest: dict, records: dict, manifest_path: Path) -> None:
-    """Write ``manifest`` with the rows of ``records`` (by radius, m) in increasing radius."""
-    manifest['rows'] = [records[radius] for radius in sorted(records)]
-    atomic_json(manifest_path, manifest)
-
-
-def _parallel_rows(args: argparse.Namespace, radii: np.ndarray, selected: np.ndarray, digest: str,
-                   manifest: dict, records: dict, manifest_path: Path, *, script: Path | None = None) -> None:
-    """Build independent radius checkpoints; only the parent joins manifests.
-
-    Each missing radius is built by a child process of this script into
-    ``blocks/radius-<index>/``. The parent verifies each finished child
-    (:func:`read_radius_checkpoint`), joins its row (:func:`join_row`) and
-    updates ``manifest`` and ``records`` in place. A failed child does not
-    stop the others: the rows that finished are joined, then the first error
-    is raised, so a repeated command resumes with the missing radii only.
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        Command line of the parent.
-    radii : (R,) array
-        Full radius axis, m.
-    selected : array
-        Radii to build, m.
-    digest : str
-        Contract hash of the parent.
-    manifest, records : dict
-        Manifest of the parent and its rows by radius.
-    manifest_path : Path
-        ``manifest.json`` of the parent.
-    script : path, optional
-        Script run by the children; this file by default.
-    """
-    script = Path(__file__).resolve() if script is None else Path(script)
-    missing = [float(radius) for radius in selected if float(radius) not in records]
-
-    def build(radius: float) -> ParallelRow:
-        index = int(np.flatnonzero(radii == radius)[0])
-        directory = args.output / 'blocks' / f'radius-{index:04d}'
-        directory.mkdir(parents=True, exist_ok=True)
-        command = radius_command(args, script=script, radii=radii, radius=radius, directory=directory)
-        log = directory / 'build.log'
-        with log.open('ab') as stream:
-            result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
-        if result.returncode:
-            raise RuntimeError(f'radius {radius} build failed; see {log}')
-        return read_radius_checkpoint(directory, radius=radius, radii=radii, digest=digest,
-                                      check_rows=args.check_rows)
-
-    with ThreadPoolExecutor(max_workers=min(args.radius_workers, max(1, len(missing)))) as pool:
-        futures = [pool.submit(build, radius) for radius in missing]
-        errors = []
-        for future in as_completed(futures):
-            try:
-                built = future.result()
-            except Exception as error:
-                errors.append(error)
-                continue
-            join_row(built, args.output)
-            radius = float(built.record['rho_m'])
-            records[radius] = built.record
-            if built.checks is not None:
-                manifest['row_checks'][str(radius)] = built.checks
-            save_rows(manifest, records, manifest_path)
-            report_line(json.dumps(dict(radius_completed=built.record, checks=built.checks)))
-        if errors:
-            raise errors[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1286,8 +1174,10 @@ class _TrackGrid:
 
 def _track_grid(kernel: "lh.TransportKernel", args: argparse.Namespace, radii: np.ndarray) -> _TrackGrid:
     """The contract of the command line, completed with the radius axis and the looks."""
-    contract = grid_contract(kernel, cells=args.cells, time_step_ns=args.time_step,
-                             min_radius=radii[0], max_time_ns=args.max_time_ns, beta=args.beta)
+    grid = scaled_grid(kernel, cells=args.cells, time_step_ns=args.time_step, min_radius=radii[0],
+                       max_time_ns=args.max_time_ns, beta=args.beta)
+    contract = contract_record(kernel, grid, time_step_ns=args.time_step, max_time_ns=args.max_time_ns,
+                               beta=args.beta)
     settings = contract.settings
     basis = orientation_nodes()
     settings.update(
@@ -1384,8 +1274,7 @@ class _AtlasBuild:
             radii=self.radii.tolist(), event_inputs=False,
             geometry_inputs=self.grid.settings['physics']['geometry_input'])))
         if self.args.radius_workers > 1:
-            _parallel_rows(args=self.args, radii=self.radii, selected=self.selected, digest=self.grid.digest,
-                           manifest=self.manifest, records=self.records, manifest_path=self.manifest_path)
+            self.build_in_processes()
         for radius in self.selected:
             radius = float(radius)
             if radius in self.records:
@@ -1393,16 +1282,64 @@ class _AtlasBuild:
             else:
                 self._build_one_row(radius)
 
+    def build_in_processes(self, script: str | Path = __file__) -> None:
+        """Build the missing radii in child processes; this process alone writes the manifest.
+
+        Each missing radius is built by a child process of ``script`` (this
+        program) into ``blocks/radius-<index>/``. The parent verifies each
+        finished child (:func:`read_radius_checkpoint`), places its row
+        (:func:`place_verified_row`) and saves the manifest. A failed child
+        does not stop the others: the rows that finished are joined, then the
+        first error is raised, so a repeated command resumes with the missing
+        radii only.
+        """
+        missing = [float(radius) for radius in self.selected if float(radius) not in self.records]
+        errors = []
+        with ThreadPoolExecutor(max_workers=min(self.args.radius_workers, max(1, len(missing)))) as pool:
+            futures = [pool.submit(self._run_child, radius, Path(script).resolve()) for radius in missing]
+            for future in as_completed(futures):
+                try:
+                    built = future.result()
+                except Exception as error:
+                    errors.append(error)
+                    continue
+                self._join_child(built)
+        if errors:
+            raise errors[0]
+
+    def _run_child(self, radius: float, script: Path) -> ParallelRow:
+        """Build one radius in a child process and verify what it left."""
+        index = int(np.flatnonzero(self.radii == radius)[0])
+        directory = self.args.output / 'blocks' / f'radius-{index:04d}'
+        directory.mkdir(parents=True, exist_ok=True)
+        command = radius_command(self.args, script=script, radii=self.radii, radius=radius, directory=directory)
+        log = directory / 'build.log'
+        with log.open('ab') as stream:
+            result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode:
+            raise RuntimeError(f'radius {radius} build failed; see {log}')
+        return read_radius_checkpoint(directory, radius=radius, radii=self.radii, digest=self.grid.digest,
+                                      check_rows=self.args.check_rows)
+
+    def _join_child(self, built: ParallelRow) -> None:
+        """Place the row of a child into the atlas and record it."""
+        place_verified_row(built.source, self.args.output / built.record['file'], built.record['sha256'])
+        radius = float(built.record['rho_m'])
+        self.records[radius] = built.record
+        if built.checks is not None:
+            self.manifest['row_checks'][str(radius)] = built.checks
+        self._save_rows()
+        report_line(json.dumps(dict(radius_completed=built.record, checks=built.checks)))
+
     def _save_rows(self) -> None:
         """Write the manifest with the rows present, in increasing radius."""
-        save_rows(self.manifest, self.records, self.manifest_path)
+        self.manifest['rows'] = [self.records[radius] for radius in sorted(self.records)]
+        atomic_json(self.manifest_path, self.manifest)
 
     def _check_row(self, row: dict, radius: float) -> list:
         """Row checks of one radius against direct quadrature (:func:`check_geometry`)."""
-        def query(rho, look, u_1_m, u_2_m, tau_edges_ns):
-            return row_query(row=row, radius=rho, x=self.grid.x, t=self.grid.t, powers=self.grid.powers,
-                             look=look, u_1_m=u_1_m, u_2_m=u_2_m, tau_edges_ns=tau_edges_ns)
-        return check_geometry(self.kernel, query, radius, self.x_cone, beta=self.args.beta)
+        view = row_view(row, radius, x=self.grid.x, t=self.grid.t, powers=self.grid.powers)
+        return check_geometry(self.kernel, view.query, radius, self.x_cone, beta=self.args.beta)
 
     def _verify_present_row(self, radius: float) -> None:
         """Verify the checksum of a row built earlier; add its row checks if they are missing."""
@@ -1418,7 +1355,8 @@ class _AtlasBuild:
 
     def _build_one_row(self, radius: float) -> None:
         """Integrate one radius, write its file and its manifest record."""
-        start, cpu = perf_counter(), process_time()
+        start = perf_counter()
+        cpu = process_time()
 
         def progress(completed, total):
             if completed % PROGRESS_EVERY_CELLS == 0 or completed == total:
@@ -1426,10 +1364,8 @@ class _AtlasBuild:
                     rho_m=radius, source_cells_completed=completed, source_cells_total=total,
                     elapsed_seconds=perf_counter() - start)))
 
-        physics = self.grid.settings['physics']
-        built = build_row(self.kernel, radius=radius, x=self.grid.x, t=self.grid.t, beta=physics['beta'],
-                          speed_m_per_ns=physics['speed_m_per_ns'], progress=progress,
-                          workers=self.args.workers)
+        built = build_row(self.kernel, radius=radius, x=self.grid.x, t=self.grid.t, beta=self.args.beta,
+                          progress=progress, workers=self.args.workers)
         row = built.coefficients
         filename = f'rho-{radius:010.6f}.npz'
         path = self.args.output / filename

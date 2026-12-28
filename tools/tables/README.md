@@ -26,7 +26,7 @@ contains the Q1 response and `muon/` contains the track atlases.
 | Stage(s) | Inputs | Procedure | Output |
 |---|---|---|---|
 | `inputs` | Serialized model | `build_receiver_bundle.py` copies the model and defines the radial grids and wavelength fold | `model/`, radial grids and fold template under `.prepare/` |
-| `q1-reference`, `q1-adaptive` | Model, radial grid | `experiments/receiver_surface.py q1`, then `q1-time` | `first-entry/q1-reference/`, `q1-adaptive/` |
+| `q1-reference`, `q1-adaptive` | Model, radial grid | `receiver_surface.py q1`, then `q1-time` | `first-entry/q1-reference/`, `q1-adaptive/` |
 | `geometry`, `geometry-primary`, `q1-bands` | Model and both radial grids | `receiver_surface.py geometry`, then `q1-bands` and `q1-band-time` | `first-entry/geometry/`, extended `geometry-primary/`, spectral charge and CDFs in `q1-bands/` |
 | `rte-bank`, `fast-packs` | Model, Q1 tables and fold template | `receiver_surface.py bank` calls `prepare_receiver_bank`, then `prepare_receiver_route.py` saves the route packs | `rte-cache/`, `ge2-pack/`, `ge2-band-fold/` and pending shower manifest |
 | `point-reference-bank`, `point-reference-pack` | Model and Q1 tables | Prepare a separate stationary point-cone bank and pack | `.prepare/point-route/` |
@@ -35,7 +35,7 @@ contains the Q1 response and `muon/` contains the track atlases.
 | `primary-q1`, `primary-ge2` | Q1 geometry and spectral tables, full GE2 pack and cache | `build_track_first_atlas.py` and `build_track_ge2_atlas.py` | `muon/q1-atlas/`, `muon/ge2-atlas/` |
 | `charge-cubature`, `glass-cubature` | Model and Q1 tables | `build_response_cubature.py` fits positive wavelength rules, then `validate_receiver_cubature.py` checks the rank-24 candidate independently | `.prepare/cubature/basis-rank*.npz`, `muon/surface-rule.npz` and its report |
 | `first-beta`, `ge2-beta` | Matching primary atlases, Q1 wavelength rule, GE2 pack and cache | `build_first_beta_charge.py` and `build_ge2_beta_charge.py` | `muon/first-beta/first-beta-charge.npz`, `muon/ge2-beta/beta-charge.npz` |
-| `time-beta1`, `time-beta0999`, `time-validation`, `time-manifest` | Model and Q1 tables, then both time atlases | `build_track_first_atlas.py` at the two physical speeds, then `validate_receiver_time_beta.py` checks alignment to the glass front | `muon/time-beta1/`, `muon/time-beta0999/`, `muon/time-validation.json`, `muon/first-time-beta.json` |
+| `time-beta1`, `time-beta0999`, `time-validation`, `time-manifest` | Model and Q1 tables, then both time atlases | `build_track_first_atlas.py` at the two physical speeds, then `validate_receiver_time_beta.py` checks the interpolation in `beta` between them | `muon/time-beta1/`, `muon/time-beta0999/`, `muon/time-validation.json`, `muon/first-time-beta.json` |
 | Publication | Completed and validated tables | `build_receiver_bundle.py` opens route manifests and hashes their products | `tables/shower-data.json`, `tables/muon-data.json`, `bundle.json` |
 
 ### Independent commands

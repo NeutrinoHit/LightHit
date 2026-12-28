@@ -211,10 +211,10 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contrac
 |---|---|---|
 | `rte-cache/directional-<key>.npz` | one per wavelength node (32): RTE response `t_(l lambda |mu|)(r, omega)` of both scattered orders at the first entry into the glass, cubic splines in log r on 220 radii from 3 to 300 m, 65 frequencies, flight phase removed (`directional.py: DirectionalCache`) | source of the >=2 pack; muon kernel (`cache_policy="require"`) |
 | `rte-cache/cache-manifest.json` | what `build()` wrote (method, kinds, wavelengths, config) | not read by the routes |
-| `ge2-pack/pack.json`, `full-0.npy`, `charge-0.npy` | `Ge2KernelStore`: only the order >=2 spline coefficients, stacked (wavelength 32, radial interval 219, degree 33, pair 10, cubic power 4, frequency), `complex64`; `charge-0` is the exact omega = 0 slice | shower (folded), muon secondaries, muon direct fallback, near field |
+| `ge2-pack/pack.json`, `full-0.npy`, `charge-0.npy` | `Ge2KernelStore`: only the order >=2 spline coefficients, stacked (wavelength 32, radial interval 219, source degrees 49, pair 10, cubic power 4, frequency), `complex64`; `charge-0` is the exact omega = 0 slice | shower (folded), muon secondaries, muon direct fallback, near field |
 | `ge2-band-fold/folded.json`, `folded.npy` | the pack folded onto 3 node bands (rank 3, no subdivision, 65 frequencies) | shower; direct >=2 Filon batch of the muon primary (optional) |
 | `muon/q1-atlas/` | `TrackFirstAtlasStore`: order 1 of a beta = 1 track per unit `C0`, 19 impact radii 3-300 m, axial range `|u| <= 8.5 rho`, charge prefixes and time CDFs (SHA-256 per file) | muon primary order 1 |
-| `muon/ge2-atlas/` | `DiskTrackGe2Atlas`: order >=2 of beta = 1 track pieces, 44 impact rows from 3.01 to 299 m, 65 frequencies, validated intervals in `manifest.json` (other impacts go to the direct fallback) | muon primary order >=2 |
+| `muon/ge2-atlas/` | `DiskTrackGe2Atlas`: order >=2 of beta = 1 track pieces, 52 impact rows from 3.01 to 299 m, 65 frequencies, validated intervals in `manifest.json` (other impacts go to the direct fallback) | muon primary order >=2 |
 | `muon/first-beta-charge.npz` | correction of the q1 atlas charge for `beta >= 0.999` | muon primary order 1 |
 | `muon/ge2-beta-charge.npz` | two quadratic modes in `1/beta - 1` of the >=2 charge for `beta >= 0.99` (legacy Taylor files remain readable) | muon primary order >=2 |
 | `muon/preview-atlas.npz` | Monte-Carlo positive fluence and ten arrival-direction moments of orders 1 and >=2 (6e6 samples per order, seed 81), `rho` up to 479 m, `z` in +-500 m, 7 beta nodes | scalar OM selection and angular charge estimates for unselected OMs |
@@ -229,7 +229,7 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contrac
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
   `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
-  `source_degree` 32, `k_max_per_m` 8 (12 in a bundle, 24 in a laser table with source harmonics), `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
+  `source_degree` 32 (48 in a bundle), `k_max_per_m` 8 (24 in a bundle and in a laser table with source harmonics), `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
   directional key adds `acceptance_degree`, the first-entry boundary contract
   and `"directional_m_blocks"`. The phase index, the OM efficiency, area,

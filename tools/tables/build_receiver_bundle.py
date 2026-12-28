@@ -108,11 +108,13 @@ import scipy
 import lighthit.muon
 import lighthit.receiver_prompt
 import lighthit.shower
-from lighthit._atomic import report_line
+from lighthit._atomic import report_line, write_json
 from build_track_first_atlas import GRID as TRACK_GRID, NUMERICS as TRACK_NUMERICS
+from build_track_ge2_atlas import MAX_ACCEPTANCE_DEGREE
 from lighthit import KernelConfig, load_model
 from lighthit.band_fold import BandFold
 from lighthit.bgvd import BGVDModel
+from lighthit.compact import digest
 from lighthit.receiver import SphereSurface
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -169,6 +171,10 @@ GRID_FIRST_OFFSET = .001
 GRID_NEAR_END_M = 3.
 GEOMETRY_MAX_M = 1000.
 
+#: Glass radii that differ by less than this, relative, are one radius: only
+#: the rounding of the stored model is allowed.
+GLASS_RADIUS_RTOL = 1e-12
+
 #: The primary geometry reaches the farthest point of the primary Q1 atlas:
 #: a row at rho with |u/rho| <= a (the axial half-width a of
 #: ``build_track_first_atlas``) ends at rho hypot(1, a). The extension from
@@ -179,13 +185,6 @@ PRIMARY_EXTENSION_INTERVALS = 20
 #: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases),
 #: measured with ``PRIMARY_RADII``.
 PRIMARY_CELLS = 96
-
-#: Degree of the angular acceptance the recipe supports: the ten moments of
-#: the preview and of the atlases represent a cubic acceptance exactly. The
-#: ten are the monomials :math:`d_\rho^i d_z^j` of the arrival direction with
-#: :math:`i + j \le 3`, :math:`(3+1)(3+2)/2 = 10` of them
-#: (:mod:`lighthit.muon.angular_preview`).
-ACCEPTANCE_DEGREE = 3
 
 #: Indices of the wavelength bands that are the nodes of the reduced fold
 #: (of the ``BANK_BANDS`` bands of the model; the wavelengths belong to the
@@ -206,9 +205,12 @@ Q1_TIME_NODES = 65
 #: Wavelength bands of a directional bank, and the source degrees of the
 #: route bank and of the stationary point-reference bank. The source degree
 #: is the highest Legendre order of the angular transport; it limits the
-#: angular resolution of the order >= 2 light.
+#: angular resolution of the order >= 2 light. Against 96 harmonics, for the
+#: cone of a muon at 3.4-100 m in the water of Baikal-GVD at 480 nm, 48 change
+#: the orders >= 2 of a long track by at most 0.08 % and of a track that ends
+#: near the OM by 0.4 %; 32 changed them by 0.34 % and 1.0 %.
 BANK_BANDS = 32
-BANK_DEGREE = 32
+BANK_DEGREE = 48
 POINT_BANK_DEGREE = 128
 
 # Empty tuples retain the numerical defaults of the individual builders.
@@ -217,8 +219,15 @@ POINT_BANK_DEGREE = 128
 #: between 97 rows by 0.15 % at 3 m, 1.1 % at 100 m and 1.4 % at 200 m. The
 #: error falls as the square of the step.
 FIRST_ENTRY_OPTIONS = ('--miss-nodes', 193)
-BANK_OPTIONS = ()
-GE2_ATLAS_OPTIONS = ()
+#: End of the quadrature over the wavenumber, 1/m. The harmonic l needs k r > l and
+#: the taper cuts from half of this value on: 24 keeps 48 harmonics from 4 m on.
+BANK_OPTIONS = ('--k-max', 24)
+#: Most rounds of check and refinement of the order >= 2 atlas of the primary
+#: muon. With 48 source harmonics the time profile changes faster with the
+#: impact radius: after three rounds the pieces that begin before the OM pass
+#: in 24 of 37 intervals, and a 1 TeV muon costs 25 % more CPU time on direct
+#: integration. After five rounds, 52 radii, all 51 intervals pass.
+GE2_ATLAS_OPTIONS = ('--passes', 5)
 FIRST_BETA_OPTIONS = ()
 GE2_BETA_OPTIONS = ()
 
@@ -257,46 +266,6 @@ WORKER_OPTIONS = ('--workers', '--jobs', '--radius-workers')
 TEMPORARY_SUFFIXES = ('.tmp', '.tmp.npz')
 TEMPORARY_DIRECTORY_PREFIXES = ('table-', 'preview-', 'fluence-')
 EXCLUDED_DIRECTORIES = ('blocks', '__pycache__')
-
-
-def digest(path: str | Path) -> str:
-    """SHA256 of a file, read in blocks of 1 MiB, as hexadecimal digits.
-
-    Examples
-    --------
-    >>> from tempfile import TemporaryDirectory
-    >>> with TemporaryDirectory() as directory:
-    ...     path = Path(directory) / 'empty'
-    ...     _ = path.write_bytes(b'')
-    ...     digest(path) == hashlib.sha256(b'').hexdigest()
-    True
-    """
-    hasher = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1 << 20), b''):
-            hasher.update(block)
-    return hasher.hexdigest()
-
-
-def atomic_json(path: str | Path, value: dict) -> None:
-    """Replace ``path`` with a JSON document of finite values, in one rename.
-
-    The document is written to ``<name>.tmp`` beside the destination, which
-    the inventory ignores, and renamed.
-
-    Examples
-    --------
-    >>> from tempfile import TemporaryDirectory
-    >>> with TemporaryDirectory() as directory:
-    ...     atomic_json(Path(directory) / 'state.json', dict(complete=True))
-    ...     print([item.name for item in Path(directory).iterdir()])
-    ['state.json']
-    """
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
-    temporary.replace(path)
 
 
 def _is_runtime_file(path: Path, parts: tuple) -> bool:
@@ -502,7 +471,7 @@ class Builder:
         if any(item.name != '.prepare' for item in self.root.iterdir()):
             raise FileExistsError('output is not empty and has no matching build record')
         state = dict(identity=self.identity, completed={})
-        atomic_json(state_path, state)
+        write_json(state_path, state)
         return state
 
     def _reuse(self, stage: Stage, record: dict, signature: str) -> None:
@@ -550,7 +519,7 @@ class Builder:
                 files = self._build(stage, log)
                 state['completed'][stage.name] = dict(signature=signature, files=files,
                                                       seconds=time.perf_counter() - started)
-                atomic_json(state_path, state)
+                write_json(state_path, state)
                 report_line('DONE', stage.name)
             if finalize:
                 finalize()
@@ -663,7 +632,7 @@ def _time_manifest(*, root: Path, base: Path, anchor: Path, report: Path) -> Non
         if atlas['status'] != 'complete' or atlas['physics']['beta'] != beta:
             raise ValueError('incomplete physical beta-time anchor')
         nodes.append(dict(beta=beta, directory=os.path.relpath(path, root), manifest_sha256=digest(manifest)))
-    atomic_json(root / 'first-time-beta.json', dict(schema='lighthit/first-time-beta/1', validation_passed=True,
+    write_json(root / 'first-time-beta.json', dict(schema='lighthit/first-time-beta/1', validation_passed=True,
                                                     nodes=nodes, validation=validation))
 
 
@@ -707,7 +676,6 @@ class _Recipe:
     far_step_m: float | None = None
 
     scripts = REPOSITORY / 'tools/tables'
-    experiments = REPOSITORY / 'experiments'
 
     @property
     def point_route(self) -> Path:
@@ -734,7 +702,7 @@ class _Recipe:
     def receiver(self, kind: str, output: Path, *args: object) -> list:
         """A ``receiver_surface.py`` command of the given kind on the model of the bundle."""
         options = BANK_OPTIONS if kind == 'bank' else FIRST_ENTRY_OPTIONS
-        return self.command(self.experiments / 'receiver_surface.py', kind, '--model', self.model_out,
+        return self.command(self.scripts / 'receiver_surface.py', kind, '--model', self.model_out,
                             '--output', output, '--jobs', self.jobs, '--path-nodes', PATH_NODES,
                             '--radial-nodes', RADIAL_NODES, *self.wavelength_options, *options, *args,
                             '--force', '--discard-blocks')
@@ -751,7 +719,7 @@ class _Recipe:
     def route(self, bank: Path, output: Path, *args: object) -> list:
         """A ``prepare_receiver_route.py`` command packing a directional bank."""
         return self.command(
-            self.experiments / 'prepare_receiver_route.py', '--model', self.model_out, '--bank', bank,
+            self.scripts / 'prepare_receiver_route.py', '--model', self.model_out, '--bank', bank,
             '--first-entry-tables', self.first, '--output', output,
             '--fold-template', self.work / 'fold-template.json', *args)
 
@@ -778,7 +746,7 @@ def _check_model(model: str | Path) -> CheckedModel:
       :math:`R > 0` and the first point of the near radial grid before its
       end, ``GRID_NEAR_END_M``.
     * All OMs have exactly the same effective area in square metres.
-    * The angular acceptance has degree at most ``ACCEPTANCE_DEGREE``: the
+    * The angular acceptance has degree at most ``MAX_ACCEPTANCE_DEGREE``: the
       ten moments of the preview and of the atlases represent a cubic
       acceptance exactly, and a lower degree with zero higher coefficients.
     """
@@ -788,12 +756,14 @@ def _check_model(model: str | Path) -> CheckedModel:
         raise ValueError('model must supply spherical glass')
     radii = surface.radii(len(loaded.detector))
     radius = float(radii[0])
-    if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius * (1 + GRID_FIRST_OFFSET) < GRID_NEAR_END_M:
-        raise ValueError(f'one common positive glass radius with the first grid point below {GRID_NEAR_END_M:g} m required')
+    first_node_m = radius * (1 + GRID_FIRST_OFFSET)
+    if not np.allclose(radii, radius, rtol=GLASS_RADIUS_RTOL, atol=0) or not 0 < first_node_m < GRID_NEAR_END_M:
+        raise ValueError('one common positive glass radius with the first grid point '
+                         f'below {GRID_NEAR_END_M:g} m required')
     area_m2 = np.broadcast_to(loaded.detector.effective_area_m2, len(loaded.detector))
     if not np.all(area_m2 == area_m2[0]):
         raise ValueError('the recipe requires one effective area for all OMs')
-    if loaded.kernel().acceptance()['degree'] > ACCEPTANCE_DEGREE:
+    if loaded.kernel().acceptance()['degree'] > MAX_ACCEPTANCE_DEGREE:
         raise ValueError('the recipe requires OM acceptance of degree at most 3')
     return CheckedModel(model=loaded, glass_radius_m=radius)
 
@@ -825,7 +795,7 @@ def _write_fold_template(recipe: _Recipe) -> None:
     """Write ``fold-template.json``: the reduced wavelength fold of the model."""
     config = KernelConfig(wavelength_nodes=BANK_BANDS, source_degree=BANK_DEGREE)
     fold = BandFold.of(recipe.model.kernel(config), bands=FOLD_BANDS)
-    atomic_json(recipe.work / 'fold-template.json', dict(band_fold=fold.metadata()))
+    write_json(recipe.work / 'fold-template.json', dict(band_fold=fold.metadata()))
 
 
 def _input_stage(recipe: _Recipe) -> Stage:
@@ -844,7 +814,9 @@ def _input_stage(recipe: _Recipe) -> Stage:
 
 def _first_entry_stages(recipe: _Recipe) -> list[Stage]:
     """Geometry of the first entry and the order-1 tables (step 2)."""
-    first, work, receiver = recipe.first, recipe.work, recipe.receiver
+    first = recipe.first
+    work = recipe.work
+    receiver = recipe.receiver
     return [
         Stage('q1-reference', (first / 'q1-reference',),
               [receiver('q1', first / 'q1-reference', '--radial-grid', work / 'radii.npy')]),
@@ -863,9 +835,12 @@ def _first_entry_stages(recipe: _Recipe) -> list[Stage]:
 
 def _transport_stages(recipe: _Recipe) -> list[Stage]:
     """Directional banks and their packs: the route bank and the stationary point reference (step 3)."""
-    work, tables = recipe.work, recipe.tables
+    work = recipe.work
+    tables = recipe.tables
     degree = () if BANK_DEGREE == KernelConfig.source_degree else ('--source-degree', BANK_DEGREE)
-    bank, point_bank, point_route = work / 'bank', work / 'point-bank', recipe.point_route
+    bank = work / 'bank'
+    point_bank = work / 'point-bank'
+    point_route = recipe.point_route
     return [
         Stage('rte-bank', (bank,), [recipe.receiver('bank', bank, *degree)],
               validate=lambda: _finish_bank(bank, BANK_DEGREE),
@@ -886,7 +861,8 @@ def _transport_stages(recipe: _Recipe) -> list[Stage]:
 
 def _preview_stages(recipe: _Recipe) -> list[Stage]:
     """The Monte Carlo proposal and the surface-preview moments on its grid (step 4)."""
-    muon, scripts = recipe.muon, recipe.scripts
+    muon = recipe.muon
+    scripts = recipe.scripts
     return [
         Stage('preview-proposal', (muon / 'preview-proposal.npz',), [
             recipe.command(scripts / 'build_positive_fluence.py', '--model', recipe.model_out,
@@ -904,10 +880,16 @@ def _preview_stages(recipe: _Recipe) -> list[Stage]:
 
 def _primary_stages(recipe: _Recipe) -> list[Stage]:
     """Atlases at beta = 1, the positive wavelength rule and the charge modes in beta (step 5)."""
-    muon, work, tables, first = recipe.muon, recipe.work, recipe.tables, recipe.first
-    scripts, experiments, model_out = recipe.scripts, recipe.experiments, recipe.model_out
+    muon = recipe.muon
+    work = recipe.work
+    tables = recipe.tables
+    first = recipe.first
+    scripts = recipe.scripts
+    model_out = recipe.model_out
     return [
-        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', beta=1., rho_m=far_rows(PRIMARY_RADII, recipe.far_step_m), cells=PRIMARY_CELLS)]),
+        Stage('primary-q1', (muon / 'q1-atlas',), [
+            recipe.track(muon / 'q1-atlas', beta=1., rho_m=far_rows(PRIMARY_RADII, recipe.far_step_m),
+                         cells=PRIMARY_CELLS)]),
         Stage('primary-ge2', (muon / 'ge2-atlas',), [
             recipe.command(scripts / 'build_track_ge2_atlas.py', '--model', model_out,
                            '--pack', tables / 'ge2-pack', '--cache', tables / 'rte-cache',
@@ -916,7 +898,7 @@ def _primary_stages(recipe: _Recipe) -> list[Stage]:
             recipe.command(scripts / 'build_response_cubature.py', '--model', model_out,
                            '--first-entry-tables', first, '--output', work / 'cubature', *recipe.optical_options)]),
         Stage('glass-cubature', (muon / 'surface-rule.npz', muon / 'surface-rule.json'), [
-            recipe.command(experiments / 'validate_receiver_cubature.py', '--model', model_out,
+            recipe.command(scripts / 'validate_receiver_cubature.py', '--model', model_out,
                            '--first-entry-tables', first, '--rule', work / 'cubature' / CUBATURE_RULE,
                            '--output', muon / 'surface-rule.npz', '--waveform',
                            '--radii', *CUBATURE_CHECK_RADII_M, '--betas', *CUBATURE_CHECK_BETAS,
@@ -936,17 +918,18 @@ def _primary_stages(recipe: _Recipe) -> list[Stage]:
     ]
 
 
-def _time_atlas_name(beta: float) -> str:
+def time_atlas_name(beta: float) -> str:
     """Directory and stage name of the time atlas at the speed ``beta``.
 
-    The name is ``time-beta`` and the digits of ``beta`` without the point.
+    The name is ``time-beta`` and the digits of ``beta`` without the point;
+    a whole ``beta`` has no fractional part.
 
     Examples
     --------
-    >>> _time_atlas_name(1.), _time_atlas_name(.999)
-    ('time-beta1', 'time-beta0999')
+    >>> time_atlas_name(1.), time_atlas_name(.999), time_atlas_name(.99999)
+    ('time-beta1', 'time-beta0999', 'time-beta099999')
     """
-    return 'time-beta' + f'{beta:g}'.replace('.', '')
+    return 'time-beta' + str(beta).removesuffix('.0').replace('.', '')
 
 
 def far_rows(radii_m: list[float], step_m: float | None) -> list[float]:
@@ -971,9 +954,10 @@ def far_rows(radii_m: list[float], step_m: float | None) -> list[float]:
 
 
 def held_out_radii(check_m: list[float], rows_m: list[float], step_m: float | None) -> list[float]:
-    """The radii of the time check: with a far step, those above ``FAR_ROWS_FROM_M`` move to the middle of their interval.
+    """The radii of the time check; with a far step those above ``FAR_ROWS_FROM_M`` move to a middle.
 
-    The interpolation error is largest there, and no check falls on a row.
+    They move to the middle of their interval between two rows. The
+    interpolation error is largest there, and no check falls on a row.
 
     Examples
     --------
@@ -992,20 +976,22 @@ def held_out_radii(check_m: list[float], rows_m: list[float], step_m: float | No
 def _time_stages(recipe: _Recipe) -> list[Stage]:
     """Time atlases at beta = 1 and at the anchor, their check and their manifest (step 6)."""
     muon = recipe.muon
-    base_name, anchor_name = _time_atlas_name(1.), _time_atlas_name(TIME_BETA_ANCHOR)
-    base, anchor, report = muon / base_name, muon / anchor_name, muon / 'time-validation.json'
+    base = muon / time_atlas_name(1.)
+    anchor = muon / time_atlas_name(TIME_BETA_ANCHOR)
+    report = muon / 'time-validation.json'
     rows = far_rows(TIME_RADII, recipe.far_step_m)
     fine = () if recipe.far_step_m is None else ('--time-step', FAR_TIME_STEP_NS)
     check_radii = held_out_radii(TIME_CHECK_RADII, rows, recipe.far_step_m)
     return [
-        Stage(base_name, (base,),
+        Stage(base.name, (base,),
               [recipe.track(base, 1., rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
-        Stage(anchor_name, (anchor,),
+        Stage(anchor.name, (anchor,),
               [recipe.track(anchor, TIME_BETA_ANCHOR, rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
         Stage('time-validation', (report,), [
-            recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
+            recipe.command(recipe.scripts / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,
-                           '--output', report, '--align-glass-front', '--radii', *check_radii, *recipe.optical_options)]),
+                           '--output', report, '--align-glass-front', '--radii', *check_radii,
+                           *recipe.optical_options)]),
         Stage('time-manifest', (muon / 'first-time-beta.json',),
               action=lambda: _time_manifest(root=muon, base=base, anchor=anchor, report=report)),
     ]
@@ -1090,7 +1076,7 @@ def _promote_pending(tables: Path) -> None:
     """Rename the pending shower and muon manifests to their final names."""
     for name in ('shower', 'muon'):
         pending = json.loads((tables / (name + '-data.pending.json')).read_text())
-        atomic_json(tables / (name + '-data.json'), pending)
+        write_json(tables / (name + '-data.json'), pending)
 
 
 def publish(root: str | Path) -> None:
@@ -1127,12 +1113,11 @@ def identity(model: str | Path, far_step_m: float | None = None) -> dict:
     """What the tables of a bundle depend on.
 
     The recipe, the SHA256 of the model and of every source file of
-    ``src/lighthit``, ``tools/tables`` and the receiver scripts of
-    ``experiments``, and the versions of Python, numpy, scipy and numba.
+    ``src/lighthit`` and ``tools/tables``, and the versions of Python,
+    numpy, scipy and numba.
     ``far_step_m`` is recorded when it is given, since it changes the rows.
     """
     paths = sorted((REPOSITORY / 'src/lighthit').rglob('*.py')) + sorted((REPOSITORY / 'tools/tables').glob('*.py'))
-    paths += sorted((REPOSITORY / 'experiments').glob('*receiver*.py'))
     code = {str(path.relative_to(REPOSITORY)): digest(path) for path in paths}
     far = {} if far_step_m is None else dict(far_step_m=float(far_step_m))
     return dict(schema=RECIPE, model_sha256=digest(model), code=code, python=platform.python_version(),
@@ -1232,7 +1217,7 @@ def _prepare_bundle(root: Path, model: Path, stages: list[Stage], far_step_m: fl
 
     def finalize() -> None:
         publish(root)
-        atomic_json(root / 'bundle.json', dict(
+        write_json(root / 'bundle.json', dict(
             schema=RECIPE, complete=True, identity=signature,
             validation_scope='component and synthetic interpolation checks; full-event benchmark is separate',
             files=inventory(root, [root / 'model', root / 'tables']),

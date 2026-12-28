@@ -268,7 +268,7 @@ defaults:
 |---|---|
 | `wavelength_nodes` (Gauss-Legendre nodes of the spectrum) | 32 |
 | `scattering_degree` $L$ | 96 |
-| `source_degree` $L_s$ | 32 |
+| `source_degree` $L_s$ | 32 (48 in the tables of the shower and muon routes) |
 | `radial_range_m`, `radial_nodes` | (3, 300) m, 220 |
 | `omega_per_ns` | 321 points from 0 to 1.2 rad/ns |
 

@@ -138,7 +138,9 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 
 from lighthit._atomic import report_line, savez
-from build_track_ge2_atlas import CUT_NAMES, VALIDATION, load_optics, validation_cuts
+from build_first_beta_charge import CHARGE_FLOOR_PE
+from build_track_ge2_atlas import CUT_NAMES, EVALUATOR_OPTICS, VALIDATION, load_optics, validation_cuts
+from lighthit.compact import digest as sha256_of_file
 from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.muon.ge2_beta_response import cone_beta_quadratic
 from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas, ge2_beta_payload
@@ -167,21 +169,12 @@ DEFAULT_CHECK_BETAS = (1., .9999, .999, .9975, .995, .9925, .99, .98, .95)
 REFERENCE_NODES_PER_PANEL = 14
 REFERENCE_PANEL_M = 2
 
-#: :math:`q_{\rm floor}`, pe: a reference charge below it is replaced by it
-#: in the denominator of the scaled errors
-#: (``lighthit.muon.ge2_charge_beta_atlas``: "max(|q|, 1e-5 pe)").
-CHARGE_FLOOR_PE = 1e-5
-
 #: Largest scaled error of the parabola of the cone, 0.2 %, and of the
 #: atlas, 1 % (``lighthit.muon.ge2_charge_beta_atlas``, the paragraph on the
 #: builder's check). 1 % is below the Poisson error of an OM up to
 #: 10,000 pe, and the cone keeps to a fifth of it.
 CONE_TOLERANCE = .002
 ATLAS_TOLERANCE = .01
-
-#: Arguments of ``cone_point_evaluator`` taken from the optical contract.
-EVALUATOR_OPTICS = ('alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency',
-                    'effective_area_m2')
 
 
 def stationary_part(bundle: dict) -> dict:
@@ -195,11 +188,6 @@ def stationary_part(bundle: dict) -> dict:
     ([0.0], [[0.0], [2.0]], 4)
     """
     return dict(bundle, omega=bundle['omega'][:1], coefficients=bundle['coefficients'][..., :1])
-
-
-def sha256_of_file(path: Path) -> str:
-    """SHA256 of the content of a file, as hexadecimal digits."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def check_beta_min(beta_min: float, phase_index: np.ndarray) -> None:
@@ -265,47 +253,19 @@ class LoadedInputs:
 
 
 @dataclass(frozen=True)
-class BuildInputs:
-    """What the modes are built from (steps 1 and 2).
+class BuildInputs(LoadedInputs):
+    """What the modes are built from (steps 1 and 2): the files of step 1 and the modes of the cone.
 
     Attributes
     ----------
-    loaded : LoadedInputs
-        The files of step 1.
     harmonics : (3, B, L + 1) array
         :math:`h(0), h^{(1)}, h^{(2)}`, 1/nm^2, of step 2.
     cone_digest : str
         SHA256 of the bytes of ``harmonics``; a row is resumed only under
         the same modes.
     """
-    loaded: LoadedInputs
     harmonics: np.ndarray
     cone_digest: str
-
-    @property
-    def bundle(self) -> dict:
-        """Entry of the pack at :math:`\\omega = 0`."""
-        return self.loaded.bundle
-
-    @property
-    def optics(self) -> dict:
-        """Optical contract of the base atlas."""
-        return self.loaded.optics
-
-    @property
-    def base(self) -> DiskTrackGe2Atlas:
-        """The :math:`\\beta = 1` atlas."""
-        return self.loaded.base
-
-    @property
-    def base_digest(self) -> str:
-        """SHA256 of the manifest of the base atlas."""
-        return self.loaded.base_digest
-
-    @property
-    def evaluator_optics(self) -> dict:
-        """Arguments of ``cone_point_evaluator``."""
-        return self.loaded.evaluator_optics
 
 
 def load_inputs(args: argparse.Namespace) -> LoadedInputs:
@@ -357,7 +317,7 @@ def cone_modes(loaded: LoadedInputs, *, beta_min: float) -> BuildInputs:
         wavelength_nm=loaded.optics['wavelength_nm'], phase_index=loaded.optics['phase_index'],
         degree=loaded.bundle['degree'], beta_min=beta_min)
     cone_digest = hashlib.sha256(np.ascontiguousarray(harmonics).tobytes()).hexdigest()
-    return BuildInputs(loaded=loaded, harmonics=harmonics, cone_digest=cone_digest)
+    return BuildInputs(**vars(loaded), harmonics=harmonics, cone_digest=cone_digest)
 
 
 @dataclass(frozen=True)
@@ -603,7 +563,10 @@ class ValidationRecord:
 
 @dataclass(frozen=True)
 class BetaSummary:
-    r"""The largest scaled errors of one speed; ``max_atlas_scaled_error`` is ``None`` when the atlas was not queried."""
+    r"""The largest scaled errors of one speed.
+
+    ``max_atlas_scaled_error`` is ``None`` when the atlas was not queried.
+    """
     beta: float
     max_cone_scaled_error: float | None
     max_atlas_scaled_error: float | None
@@ -971,7 +934,8 @@ def main() -> None:
         inputs = cone_modes(loaded, beta_min=args.beta_min)
     except ValueError as error:
         parser.error(str(error))
-    wall_begin_s, cpu_begin_s = perf_counter(), process_time()
+    wall_begin_s = perf_counter()
+    cpu_begin_s = process_time()
     # 3. rows of the modes, one resumable file per radius node
     rows = build_or_resume_rows(inputs, output_dir=args.output)
     metadata = mode_metadata(inputs, beta_min=args.beta_min)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/tables'))
-from build_track_first_atlas import _parallel_rows
+from build_track_first_atlas import _AtlasBuild
 
 
 @pytest.fixture
@@ -28,43 +28,58 @@ m=dict(optics_grid_hash='contract',radii_m=a.radii,rows=[dict(rho_m=r,file=name,
     return script
 
 
-def state(tmp_path,workers=2):
-    out=tmp_path/'atlas';out.mkdir()
-    args=SimpleNamespace(output=out,radius_workers=workers,workers=1,model=None,first_entry_tables=None, settings=None,
-        beta=1.,cells=96,time_step=.1,max_time_ns=900.,check_rows=True,row_storage='compressed')
-    manifest=dict(rows=[],row_checks={});records={};path=out/'manifest.json'
-    return args,manifest,records,path
+def atlas_build(tmp_path, workers=2):
+    """The state of a build of the rows at 3 and 5 m in a new directory."""
+    output = tmp_path / 'atlas'
+    output.mkdir()
+    args = SimpleNamespace(
+        output=output, radius_workers=workers, workers=1, model=None, first_entry_tables=None, settings=None,
+        beta=1., cells=96, time_step=.1, max_time_ns=900., check_rows=True, row_storage='compressed')
+    radii = np.array([3., 5.])
+    return _AtlasBuild(args=args, kernel=None, radii=radii, selected=radii, grid=SimpleNamespace(digest='contract'),
+                       x_cone=1., manifest=dict(rows=[], row_checks={}), records={},
+                       manifest_path=output / 'manifest.json')
 
 
-def test_real_radius_subprocesses_join_in_radius_order_and_preserve_completed_rows(tmp_path,child):
-    args,m,records,path=state(tmp_path)
-    radii=np.array([3.,5.])
-    _parallel_rows(args,radii,radii,'contract',m,records,path,script=child)
-    assert [r['rho_m'] for r in json.loads(path.read_text())['rows']]==[3.,5.]
-    for r,record in records.items():
-        with np.load(args.output/record['file']) as d:np.testing.assert_array_equal(d['values'],[r,r*r])
-    stamps={r:(args.output/v['file']).stat().st_mtime_ns for r,v in records.items()}
-    args.radius_workers=1
-    _parallel_rows(args,radii,radii,'contract',m,records,path,script=child)
-    assert stamps=={r:(args.output/v['file']).stat().st_mtime_ns for r,v in records.items()}
+def saved_radii(build):
+    """The radii of the manifest on disk, m."""
+    return [row['rho_m'] for row in json.loads(build.manifest_path.read_text())['rows']]
 
 
-def test_failed_radius_keeps_other_committed_rows_for_resume(tmp_path,child):
-    args,m,records,path=state(tmp_path,1);radii=np.array([3.,5.])
-    marker=tmp_path/'fail';marker.touch()
-    with pytest.raises(RuntimeError,match='radius 5.0 build failed'):
-        _parallel_rows(args,radii,radii,'contract',m,records,path,script=child)
-    assert set(records)=={3.} and len(json.loads(path.read_text())['rows'])==1
-    original=(args.output/records[3.]['file']).read_bytes();marker.unlink()
-    _parallel_rows(args,radii,radii,'contract',m,records,path,script=child)
-    assert set(records)=={3.,5.} and (args.output/records[3.]['file']).read_bytes()==original
+def test_real_radius_subprocesses_join_in_radius_order_and_preserve_completed_rows(tmp_path, child):
+    build = atlas_build(tmp_path)
+    build.build_in_processes(script=child)
+    assert saved_radii(build) == [3., 5.]
+    paths = [build.args.output / build.records[radius]['file'] for radius in (3., 5.)]
+    for radius, path in zip((3., 5.), paths):
+        with np.load(path) as row:
+            np.testing.assert_array_equal(row['values'], [radius, radius * radius])
+    written = [path.stat().st_mtime_ns for path in paths]
+    build.args.radius_workers = 1
+    build.build_in_processes(script=child)
+    assert written == [path.stat().st_mtime_ns for path in paths]
 
 
-def test_corrupt_radius_payload_is_not_joined(tmp_path,child):
-    args,m,records,path=state(tmp_path);radii=np.array([3.,5.]);(tmp_path/'corrupt').touch()
-    with pytest.raises(ValueError,match='checksum'):
-        _parallel_rows(args,radii,radii,'contract',m,records,path,script=child)
-    assert not records and not list(args.output.glob('row-*.npz'))
+def test_failed_radius_keeps_other_committed_rows_for_resume(tmp_path, child):
+    build = atlas_build(tmp_path, workers=1)
+    marker = tmp_path / 'fail'
+    marker.touch()
+    with pytest.raises(RuntimeError, match='radius 5.0 build failed'):
+        build.build_in_processes(script=child)
+    assert set(build.records) == {3.} and saved_radii(build) == [3.]
+    path = build.args.output / build.records[3.]['file']
+    original = path.read_bytes()
+    marker.unlink()
+    build.build_in_processes(script=child)
+    assert set(build.records) == {3., 5.} and path.read_bytes() == original
+
+
+def test_corrupt_radius_payload_is_not_joined(tmp_path, child):
+    build = atlas_build(tmp_path)
+    (tmp_path / 'corrupt').touch()
+    with pytest.raises(ValueError, match='checksum'):
+        build.build_in_processes(script=child)
+    assert not build.records and not list(build.args.output.glob('row-*.npz'))
 
 
 def test_stored_rows_retain_identical_npy_members_and_load_without_inflation(tmp_path):

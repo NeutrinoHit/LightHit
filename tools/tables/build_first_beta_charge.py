@@ -145,7 +145,6 @@ Method
 See the table builders README for reference-machine timings.
 """
 import argparse
-import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
@@ -159,9 +158,10 @@ import numpy as np
 
 from lighthit._atomic import report_line, savez
 from build_response_cubature import (
-    SEGMENT_CUTS, TEST_LOOKS, cone_root, scenario_kernel, source_for, uniform_segment)
+    SEGMENT_CUTS, TEST_LOOKS, ZERO_GUARD, cone_root, scenario_kernel, source_for, uniform_segment)
 from build_track_first_atlas import NUMERICS, optical_kernel
 from lighthit import TransportKernel
+from lighthit.compact import digest as sha256_of_file
 # K = 2 pi alpha 1e9 nm/m: the charges of the atlas are per unit C_0 = 1, and
 # K q is the charge in pe; taken from lighthit.constants so that the builder
 # and the runtime scale charges by the same number to the last digit
@@ -206,10 +206,6 @@ COMPILE_RHO_M = 10.
 #: relative to the floor. A hundred pieces at the floor together stay a
 #: factor 10 below the threshold of 0.01 pe.
 CHARGE_FLOOR_PE = 1e-5
-
-#: Floor of the denominator of the plain relative error: a reference of
-#: exactly zero gives a finite ratio in place of 0/0.
-ZERO_GUARD = 1e-300
 
 #: Largest scaled error accepted on the regular cuts, 1 %
 #: (``lighthit.muon.first_charge_beta_atlas``: "within 1 % of
@@ -502,8 +498,8 @@ def load_inputs(args: argparse.Namespace) -> BuildInputs:
     full.wavelength = primary_spectral_quadrature(kernel.medium, kernel.detector, order=SPECTRAL_ORDER)
     return BuildInputs(
         kernel=kernel, base=base, cubature=cubature, full=full,
-        base_digest=hashlib.sha256((args.base / 'manifest.json').read_bytes()).hexdigest(),
-        rule_digest=hashlib.sha256(args.cubature.read_bytes()).hexdigest())
+        base_digest=sha256_of_file(args.base / 'manifest.json'),
+        rule_digest=sha256_of_file(args.cubature))
 
 
 @dataclass(frozen=True)
@@ -832,7 +828,8 @@ def main() -> None:
     radii = inputs.base.radii_m
     if len(radii) < RADIAL_NODES or not np.all(np.diff(radii) > 0):
         raise ValueError(f'order-1 beta interpolation requires at least {RADIAL_NODES} increasing radii')
-    low, high = radii[0], radii[-1]
+    low = radii[0]
+    high = radii[-1]
     if args.check_radii is None:
         args.check_radii = [rho for rho in DEFAULT_CHECK_RADII_M if low <= rho <= high]
         if not any(rho not in radii for rho in args.check_radii):

@@ -551,49 +551,66 @@ def check_record(*, order: int, tables: dict, i_wavelength: int, beta: float,
         in_map_fraction=float(sums.weight_sum.sum() / band.weights.sum()))
 
 
-def accumulate_cone(result: Accumulated, *, i_beta: int, i_order: int, sums: CellSums,
-                    cone: Cone, count: int, volumes_m3: np.ndarray) -> None:
+@dataclass(frozen=True)
+class Sampling:
+    """The photon paths of one order and what turns their sums into a density.
+
+    Attributes
+    ----------
+    count : int
+        Photons per order, :math:`N`.
+    seed : int
+        Seed of the build. The order with the index :math:`i` of ``ORDERS``
+        uses ``seed + i``, so the two orders are sampled from different
+        streams.
+    volumes_m3 : (A, B) array
+        Cell volumes :math:`V_{ab}`.
+    began_s : float
+        ``perf_counter`` at the start of sampling, for the progress line.
+    """
+    count: int
+    seed: int
+    volumes_m3: np.ndarray
+    began_s: float
+
+
+def accumulate_cone(result: Accumulated, *, i_beta: int, i_order: int, sums: CellSums, cone: Cone,
+                    sampling: Sampling) -> None:
     r"""Add the cells of one cone to the sums of the atlas (steps 6 and 7).
 
     The density and its spread are summed over wavelengths. The same paths
     serve every band, so the band errors are correlated; the sum of the
     standard deviations is an upper bound of the sampling spread of the sum.
     """
-    fluence, spread = cell_fluence(sums.weight_sum, sums.weight_squared_sum, count=count,
-                                   volumes_m3=volumes_m3, light=cone.light)
+    fluence, spread = cell_fluence(sums.weight_sum, sums.weight_squared_sum, count=sampling.count,
+                                   volumes_m3=sampling.volumes_m3, light=cone.light)
     result.density[i_beta, i_order] += fluence
     result.sigma[i_beta, i_order] += spread
     if sums.moments is not None:
         result.angular[i_beta, i_order] += normalise_moments(
-            sums.moments, count=count, volumes_m3=volumes_m3, light=cone.light)
+            sums.moments, count=sampling.count, volumes_m3=sampling.volumes_m3, light=cone.light)
 
 
-def accumulate_order(result: Accumulated, *, order: int, i_order: int, count: int, seed: int,
-                     optics: Optics, grid: Grid, volumes_m3: np.ndarray, began: float) -> None:
+def accumulate_order(result: Accumulated, *, order: int, optics: Optics, grid: Grid,
+                     sampling: Sampling) -> None:
     """Add one order of scattering to the sums of the atlas (steps 3 to 7).
 
     Parameters
     ----------
     result : Accumulated
         Sums updated in place.
-    order, i_order : int
-        Order (1 or 2 for two and more) and its index on the order axis.
-    count : int
-        Photons per order.
-    seed : int
-        Seed of the build. Order ``i_order`` uses ``seed + i_order``, so the
-        two orders are sampled from different streams.
+    order : int
+        One of ``ORDERS``: 1, or 2 for two and more.
     optics, grid : Optics, Grid
         Inputs of the atlas.
-    volumes_m3 : (A, B) array
-        Cell volumes.
-    began : float
-        ``perf_counter`` at the start of sampling, for the progress line.
+    sampling : Sampling
+        Number of paths, seed and cell volumes.
     """
     tables = optics.tables
+    i_order = ORDERS.index(order)
     # 3. paths, in mean free paths: the same for every wavelength
     phase = optics.phase_function.kernel()
-    xyz, scatterings, directions = photon_endpoints(count=count, order=order, seed=seed + i_order,
+    xyz, scatterings, directions = photon_endpoints(count=sampling.count, order=order, seed=sampling.seed + i_order,
                                                     g=phase.g, proposal_p=PROPOSAL_RATIO_Q, table=phase.table)
     for i_wavelength in range(len(tables['wavelength_nm'])):
         # 4. weights of this band
@@ -607,13 +624,12 @@ def accumulate_order(result: Accumulated, *, order: int, i_order: int, count: in
             # 6. cells
             sums = bin_cone(xyz=xyz, directions=directions, band=band, cone=cone, grid=grid,
                             angular=result.angular is not None)
-            accumulate_cone(result, i_beta=i_beta, i_order=i_order, sums=sums, cone=cone,
-                            count=count, volumes_m3=volumes_m3)
+            accumulate_cone(result, i_beta=i_beta, i_order=i_order, sums=sums, cone=cone, sampling=sampling)
             # 7. checks
             result.checks.append(check_record(order=order, tables=tables, i_wavelength=i_wavelength,
                                               beta=beta, band=band, sums=sums))
         report_line('ORDER', order, 'LAMBDA', tables['wavelength_nm'][i_wavelength],
-                    'elapsed', perf_counter() - began)
+                    'elapsed', perf_counter() - sampling.began_s)
 
 
 def compile_kernels(optics: Optics, grid: Grid, *, angular: bool) -> None:
@@ -705,7 +721,8 @@ def main() -> None:
     args = parse_arguments()
     # 1. inputs
     inputs = inputs_from_template(args.template) if args.template is not None else inputs_from_model(args)
-    optics, grid = inputs.optics, inputs.grid
+    optics = inputs.optics
+    grid = inputs.grid
     # 2. resume
     if args.output.exists():
         if not inputs_match(PositiveFluenceAtlas.load(args.output), args=args, optics=optics, grid=grid):
@@ -713,13 +730,14 @@ def main() -> None:
         report_line('REUSED', args.output)
         return
     result = Accumulated.empty(grid, angular=not args.scalar_only)
-    volumes_m3 = cell_volumes_m3(grid.rho_edges_m, grid.z_edges_m)
     compile_kernels(optics, grid, angular=not args.scalar_only)
-    began, cpu = perf_counter(), process_time()
+    began = perf_counter()
+    cpu = process_time()
     # 3-7. paths, weights, cone, cells and checks, order by order
-    for i_order, order in enumerate(ORDERS):
-        accumulate_order(result, order=order, i_order=i_order, count=args.count, seed=args.seed,
-                         optics=optics, grid=grid, volumes_m3=volumes_m3, began=began)
+    sampling = Sampling(count=args.count, seed=args.seed, began_s=began,
+                        volumes_m3=cell_volumes_m3(grid.rho_edges_m, grid.z_edges_m))
+    for order in ORDERS:
+        accumulate_order(result, order=order, optics=optics, grid=grid, sampling=sampling)
     # 8. save
     metadata = atlas_metadata(result, args=args, optics=optics,
                               wall_seconds=perf_counter() - began, cpu_seconds=process_time() - cpu)

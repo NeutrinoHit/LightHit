@@ -113,7 +113,6 @@ Method
 See the table builders README for reference-machine timings.
 """
 import argparse
-import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
@@ -128,6 +127,7 @@ from scipy.interpolate import CubicSpline
 
 import lighthit as lh
 from lighthit._atomic import publish, report_line, savez
+from lighthit.compact import digest as sha256_of_file
 # K = 2 pi alpha 1e9 nm/m (see the Notation table) comes from lighthit.constants,
 # so that the builder and the runtime scale charges by the same number
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
@@ -148,11 +148,21 @@ from lighthit.receiver_vertex import ReceiverVertexConfig
 #: ``check_cached_medium`` requires it to equal the value the directional tables were solved with.
 PROVIDER_G = .9
 
+#: Difference between two copies of one stored value that is only rounding:
+#: relative for the optics, and also in m for the Gauss nodes.
+ROUNDING_RTOL = 1e-12
+
 #: Highest acceptance degree the atlas represents: its rows hold the
 #: ``MONOMIALS`` = 10 monomials :math:`n_x^i n_z^j`, :math:`i + j \le 3`
 #: (``lighthit.muon.track_ge2_primitive``), which span the looks of an
 #: acceptance of degree 3.
 MAX_ACCEPTANCE_DEGREE = 3
+
+#: Fields of the optical contract that ``cone_point_evaluator`` takes by name:
+#: acceptance, wavelength nodes and weights, phase index, efficiency and
+#: effective area. The speed is given separately.
+EVALUATOR_OPTICS = ('alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency',
+                    'effective_area_m2')
 
 #: Default impact radii, m: from just inside the lower end to just inside
 #: the upper end of the radial window (3, 300) m of the kernel
@@ -671,9 +681,10 @@ def kernel_on_bank_contract(kernel: "lh.TransportKernel", *, bundle: dict, cache
     if model_given:
         surface = kernel.detector.receiver_surface
         same_glass = isinstance(surface, SphereSurface) and np.allclose(
-            surface.radii(len(kernel.detector)), boundary['radius_m'], rtol=1e-12, atol=0)
+            surface.radii(len(kernel.detector)), boundary['radius_m'], rtol=ROUNDING_RTOL, atol=0)
         if not same_glass:
-            raise ValueError(f"glass radius of the model differs from the {boundary['radius_m']} m recorded by the bank")
+            raise ValueError(f"glass radius of the model differs from the {boundary['radius_m']} m "
+                             "recorded by the bank")
     detector = replace(kernel.detector.subset(np.array([0])), receiver_surface=SphereSurface(boundary['radius_m']))
     config = replace(
         kernel.config, cache_directory=cache, wavelength_nodes=len(cache_names),
@@ -701,7 +712,7 @@ def check_cached_medium(cache: Path, cache_names: tuple, metadata: dict) -> None
         raise ValueError(f"wavelengths of the directional tables {wavelengths.tolist()} differ from "
                          f"those of the model {list(metadata['wavelength_nm'])}")
     for field in ('absorption_per_m', 'scattering_per_m', 'group_index'):
-        if not np.allclose([medium[field] for medium in recorded], metadata[field], rtol=1e-12, atol=0):
+        if not np.allclose([medium[field] for medium in recorded], metadata[field], rtol=ROUNDING_RTOL, atol=0):
             raise ValueError('cached optical coefficients mismatch: ' + field)
     phase = phase_from_options(metadata)
     for medium in recorded:
@@ -728,7 +739,8 @@ def atlas_limitations(*, wavelength_nodes: int, radius_max_m: float) -> dict:
             'fixed beta = 1 and clock 1/c; sources with beta well below 1 need the direct calculation'],
         source_dependency='none: water and OM response only',
         interpolation_phase='cumulative endpoint of each row at its causal front, with the scaled coordinate u/rho',
-        runtime_source_guard='beta = 1 reference; a clock that differs slightly from 1/c needs an explicit bound or the direct calculation')
+        runtime_source_guard='beta = 1 reference; a clock that differs slightly from 1/c needs an explicit bound '
+                             'or the direct calculation')
 
 
 def load_optics(
@@ -895,10 +907,7 @@ def _check_workers(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 
 
 def evaluator_arguments(metadata: dict) -> dict:
-    r"""The optical arguments of ``cone_point_evaluator`` taken from the contract.
-
-    Acceptance (``alpha``), the wavelength nodes and weights, the phase index,
-    the efficiency, the effective area and :math:`\beta`.
+    r"""``EVALUATOR_OPTICS`` and :math:`\beta` of the contract, the arguments of ``cone_point_evaluator``.
 
     Examples
     --------
@@ -906,9 +915,7 @@ def evaluator_arguments(metadata: dict) -> dict:
     ...     'phase_index', 'efficiency', 'effective_area_m2', 'beta', 'clock_ns_per_m'])))
     ['alpha', 'beta', 'effective_area_m2', 'efficiency', 'phase_index', 'wavelength_nm', 'wavelength_weight_nm']
     """
-    return {key: metadata[key] for key in [
-        'alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency', 'effective_area_m2',
-        'beta']}
+    return {key: metadata[key] for key in (*EVALUATOR_OPTICS, 'beta')}
 
 
 def _open_atlas(settings: AtlasBuildSettings, bundle: dict, metadata: dict) -> "_AtlasBuild":
@@ -1145,7 +1152,7 @@ class _AtlasBuild:
         spectra = []
         for look_values in values:
             def stored_values(u: np.ndarray) -> np.ndarray:
-                if not np.allclose(u, nodes_u, rtol=1e-12, atol=1e-12):
+                if not np.allclose(u, nodes_u, rtol=ROUNDING_RTOL, atol=ROUNDING_RTOL):
                     raise ValueError('SegmentPrimitive.build asked for points other than the stored Gauss nodes')
                 return look_values
 
@@ -1232,7 +1239,8 @@ class _AtlasBuild:
             reference='direct quadrature over the source with the same RTE cache; generic cuts, three look directions',
             scope='midpoints of each radial interval, five pieces, three looks',
             iteration=iteration, backward_absolute_tolerance_pe=self.settings.backward_absolute_pe,
-            unsupported_region='a piece wholly behind the OM, u_start <= 0, when backward_passed of the interval is false')
+            unsupported_region='a piece wholly behind the OM, u_start <= 0, '
+                               'when backward_passed of the interval is false')
         self._save_manifest()
 
     def _refine(self, failed: list[float]) -> bool:
@@ -1276,11 +1284,6 @@ class _AtlasBuild:
             total_intervals=len(validation), optics_fingerprint=self.metadata['optics_fingerprint'])
         (self.settings.output / 'report.json').write_text(json.dumps(report, indent=2))
         report_line(json.dumps(report, indent=2))
-
-
-def sha256_of_file(path: Path) -> str:
-    """SHA256 of the content of a file, as hexadecimal digits."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 if __name__ == '__main__':

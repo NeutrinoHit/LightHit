@@ -17,7 +17,7 @@ radius (`receiver_contract`), otherwise the kernel raises.
 | `wavelength_nodes` | 32 | Gauss-Legendre wavelength nodes of orders 1 and >=2 and of the tables |
 | `wavelength_range_nm` | None | None: the medium's full range |
 | `scattering_degree` | 96 | truncation L of the phase function; see [Phase functions](phase-functions.md) |
-| `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
+| `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`); a table bundle has 48 |
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
 | `cell_m` | 0.12 | axial cell, m, of the lattice of the steps that the axial basis does not hold |
 | `track_step_m` | 0.25 | longest element of a track, m |

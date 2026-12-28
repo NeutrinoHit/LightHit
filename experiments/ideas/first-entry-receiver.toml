@@ -29,11 +29,11 @@ modules = ["lighthit.receiver_first", "lighthit._receiver_first_numba", "lighthi
 functions = ["first_entry_profile", "FirstEntryProfile", "FirstTimeBetaAtlas"]
 options = ["supplied SphereSurface; explicit max_path_m; path_nodes / path_order / scatter_order", "first_entry_tables; receiver_vertex (the glass is the only receiver since 2026-12-11; KernelConfig.scattered_receiver was removed)", "separate shower/muon manifests; optional primary_first_time_beta and primary_first_cubature"]
 scripts = [
-  "experiments/receiver_surface.py",
-  "experiments/prepare_receiver_route.py",
+  "tools/tables/receiver_surface.py",
+  "tools/tables/prepare_receiver_route.py",
   "experiments/receiver_event_check.py",
-  "experiments/validate_receiver_cubature.py",
-  "experiments/validate_receiver_time_beta.py",
+  "tools/tables/validate_receiver_cubature.py",
+  "tools/tables/validate_receiver_time_beta.py",
   "tools/tables/build_surface_preview.py",
   "tools/tables/build_receiver_bundle.py",
   "tools/tables/export_receiver_bundle.py",

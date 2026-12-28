@@ -52,17 +52,17 @@ Method
 
 Measured
 --------
-Tables ``baikal-2021``, 56 million photons for 3.4 to 12 m and 34 million for the
-other distances, 2026-12-26:
+Tables ``baikal-2021`` with 48 harmonics of the source, 56 million photons for 3.4 to 12 m
+and 34 million for the other distances, 2026-12-28:
 
-* The charge of the whole track agrees within 0.4 % from 5 m to 150 m for six looks, and
-  within twice the error of the Monte Carlo, 0.03 to 0.08 %, for an OM that faces the cone at
-  8.8 to 150 m. At 3.4 m the table is 0.4 to 1.5 % high (error 0.2 to 0.5 %).
-* A track that ends near the OM is off by up to 1.1 % of the whole track from 5 m to 150 m and
-  by up to 1.6 % at 3.4 m. The tables hold 32 harmonics of the source; the rest of the sharp cone is
-  missing, and the light of one point of the track oscillates with the angle, by
-  5 to 10 % near the cone in steps of 4 degrees. Along a long track it cancels.
-* 1.4 to 6.5 % of the light of these orders is in a wrong bin of 5 ns.
+* The charge of the whole track agrees within 0.3 % from 5 m to 150 m for six looks, and
+  within the error of the Monte Carlo, 0.03 to 0.24 %, or little more for an OM that faces the
+  cone at 3.4 to 150 m.
+* A track that ends near the OM is off by up to 0.45 % of the whole track from 5 m to 150 m. At
+  3.4 m no difference is seen above twice the error, 0.15 to 0.4 %. With 32 harmonics, 2026-12-26, it was
+  up to 1.1 % and 1.6 %: the rest of the sharp cone is missing, and the light of one point of the
+  track oscillates with the angle. Along a long track it cancels.
+* 1.0 to 6.4 % of the light of these orders is in a wrong bin of 5 ns.
 * At 200 m the table is 2 to 6 % high: the whole track gives 3e-7 pe there, and
   the builder accepts an error of 1e-7 pe on such weak light. Between the last nodes, 220 and
   299 m, the interpolation is off by up to a factor of 2 at 6e-9 pe (255 m).

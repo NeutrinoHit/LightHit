@@ -59,7 +59,6 @@ timings of the builders as open.
 """
 import argparse
 import copy
-import hashlib
 import json
 import os
 from dataclasses import asdict, dataclass, field
@@ -68,6 +67,7 @@ from pathlib import Path
 import numpy as np
 
 from lighthit._atomic import report_line
+from lighthit.compact import digest as sha256_of_file
 from lighthit.readout import FREQUENCIES_PER_NS
 
 #: Number of frequency nodes of the full pack: the stored spectrum is
@@ -343,21 +343,6 @@ def save_and_verify(charge: np.ndarray, path: Path, full: np.ndarray) -> None:
     np.save(path, charge)
     saved = np.load(path, mmap_mode='r')
     np.testing.assert_array_equal(saved, full[..., :1])
-
-
-def sha256_of_file(path: Path) -> str:
-    """SHA256 of the content of a file, as hexadecimal digits.
-
-    Examples
-    --------
-    >>> from tempfile import TemporaryDirectory
-    >>> with TemporaryDirectory() as directory:
-    ...     path = Path(directory) / "empty"
-    ...     _ = path.write_bytes(b"")
-    ...     sha256_of_file(path)[:16]
-    'e3b0c44298fc1c14'
-    """
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def audit_bundle(original: Path, full: np.ndarray, charge: np.ndarray, saved: Path) -> BundleAudit:

@@ -80,13 +80,17 @@ LAYERS: dict[str, list[str]] = {
 
 BUILDER_PRODUCTS = {
     "build_receiver_bundle": ("Serialized model", "Runtime bundle and SHA256 inventory"),
+    "receiver_surface": ("Model, radial grid and unit-sphere geometry", "First-entry tables and directional bank"),
     "prepare_receiver_bank": ("Optical bands, glass and frequency grid", "Directional receiver bank"),
+    "prepare_receiver_route": ("Model, directional bank and fold template", "RTE cache, GE2 pack and band fold"),
     "build_ge2_charge_pack": ("Full GE2 pack", "Stationary GE2 pack"),
     "build_positive_fluence": ("Model or fluence template", "preview-proposal.npz"),
     "build_surface_preview": ("Proposal grid and Q1 and GE2 kernels", "surface-preview.npz"),
     "build_track_first_atlas": ("Model and first-entry geometry", "Q1 and beta-time atlas rows"),
+    "validate_receiver_time_beta": ("Two beta-time atlases, model and geometry", "time-validation.json"),
     "build_track_ge2_atlas": ("Model and directional bank and pack", "Frequency and stationary GE2 rows"),
     "build_response_cubature": ("Model and first-entry geometry", "Wavelength cubature candidates"),
+    "validate_receiver_cubature": ("Wavelength cubature candidate and model", "surface-rule.npz and its report"),
     "build_first_beta_charge": ("Q1 atlas, model, geometry and glass rule", "first-beta-charge.npz"),
     "build_ge2_beta_charge": ("GE2 atlas, model, bank and pack", "beta-charge.npz"),
     "laser_table": ("Model, flash wavelength and glass settings", "Directional flash table and laser-data.json"),

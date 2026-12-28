@@ -255,8 +255,8 @@ See the [notebook](../notebooks/table_builders.ipynb) and the
 | Q1 reference and adaptive CDFs | Glass-radius-dependent near grid, logarithmic far grid to 1000 m; 33 hit / 193 miss nodes, 257 reference time nodes, 65 adaptive nodes |
 | Shared geometric profiles | 513 path-grid nodes, 256 integration nodes; extended primary geometry covers the existing source domain |
 | Physical spectral Q1 | All 32 bands, 65 coarse CDF nodes and geometric refinement/error data |
-| Event RTE bank and packs | Source degree 32, scattering degree 96, cubic response, 65 frequencies dense at small omega (`readout.table_frequencies`); the return to the glass after two and more scatterings left out (`ReceiverVertexConfig.later_return`); exact stationary charge slice and existing three-node fold |
-| Point-cone preview reference | Separate stationary degree-128 bank; event degree remains 32 |
+| Event RTE bank and packs | Source degree 48 with `k_max` 24 /m, scattering degree 96, cubic response, 65 frequencies dense at small omega (`readout.table_frequencies`); the return to the glass after two and more scatterings left out (`ReceiverVertexConfig.later_return`); exact stationary charge slice and existing three-node fold |
+| Point-cone preview reference | Separate stationary degree-128 bank; event degree remains 48 |
 | Selection proposal and glass preview | Fixed model-only sampling and existing preview axes; positive first-entry moments with all-orientation checks |
 | Primary Q1 / >=2 and beta charge modes | Existing track parameterizations and synthetic validation domains |
 | Physical beta-time anchors | Beta 0.999 and 1, 30 radii and 192 longitudinal cells; actual cones/clocks, aligned glass fronts and unchanged 1% interpolation target |

@@ -46,6 +46,14 @@ def test_plan_is_read_only_and_keeps_all_fast_components(model_path,tmp_path,cap
     assert len(bundle.TIME_RADII)==30 and 5.75 in bundle.TIME_RADII and 6.5 in bundle.TIME_RADII
 
 
+def test_every_program_of_the_recipe_is_in_the_identity(model_path, tmp_path):
+    """A change of any program that a stage runs must stop the reuse of its tables."""
+    stages = bundle.preparation(model_path, tmp_path / 'bundle', jobs=1)
+    programs = {Path(command[1]).relative_to(bundle.REPOSITORY) for stage in stages for command in stage.commands}
+    assert Path('tools/tables/validate_receiver_cubature.py') in programs
+    assert {str(program) for program in programs} <= set(bundle.identity(model_path)['code'])
+
+
 def test_real_subprocess_resume_and_failed_stage_do_not_publish(tmp_path):
     root=tmp_path/'out';a=root/'a.txt';b=root/'b.txt';ready=root/'ready'
     first=bundle.Stage('a',(a,),[[sys.executable,'-c',f"from pathlib import Path;Path({str(a)!r}).write_text('a')"]])
@@ -123,7 +131,7 @@ def _candidate(root,model_path):
     for p in ['first-beta/first-beta-charge.npz','ge2-beta/beta-charge.npz','surface-preview/surface-preview.npz','preview-proposal.npz','first-time-beta.json','surface-rule.npz']:
         p=muon/p;p.parent.mkdir(exist_ok=True);p.write_text('fixture')
     settings={'scattered_receiver':'first-entry','first_entry_tables':tables/'first-entry'}
-    bundle.atomic_json(tables/'shower-data.pending.json',dict(rte_cache='rte-cache',ge2_pack='ge2-pack',ge2_band_fold='ge2-band-fold',kernel_settings=encode_settings(settings,tables)))
+    bundle.write_json(tables/'shower-data.pending.json',dict(rte_cache='rte-cache',ge2_pack='ge2-pack',ge2_band_fold='ge2-band-fold',kernel_settings=encode_settings(settings,tables)))
 
 
 def test_real_manifests_publish_after_component_checks_and_work_after_move(tmp_path,model_path,monkeypatch):
@@ -136,7 +144,7 @@ def test_real_manifests_publish_after_component_checks_and_work_after_move(tmp_p
     monkeypatch.setattr(lighthit.muon,'MuonTransport',Engine)
     monkeypatch.setattr(lighthit.receiver_prompt,'FirstEntryPrompt',lambda k:calls.append('geometry'))
     bundle.publish(root);assert calls==['tables','geometry','tables']
-    bundle.atomic_json(root/'bundle.json',dict(schema=bundle.RECIPE,complete=True,files=bundle.inventory(root,[root/'model',root/'tables'])))
+    bundle.write_json(root/'bundle.json',dict(schema=bundle.RECIPE,complete=True,files=bundle.inventory(root,[root/'model',root/'tables'])))
     moved=tmp_path/'relocated';shutil.move(root,moved);bundle.check(moved)
     data=lighthit.muon.MuonData.load(moved/'tables/muon-data.json')
     assert all(Path(p).is_relative_to(moved) for p in [data.rte_cache,data.preview_atlas,data.primary_first_time_beta,data.primary_first_cubature,data.kernel_settings['first_entry_tables']])
@@ -166,14 +174,14 @@ def test_zero_support_row_check_is_finite_without_relaxing_nonzero_checks(monkey
         build_track_first_atlas.check_geometry(None,lambda *args:(0.,np.ones(162)),300.,1.)
 
 
-def test_row_query_reads_a_row_as_the_complete_atlas_does():
+def test_row_view_reads_a_row_as_the_complete_atlas_does():
     import build_track_first_atlas
     from lighthit.muon.track_first_atlas import example_atlas
     atlas=example_atlas();j=0;radius=float(atlas.radii_m[j]);look=np.array([.6,0.,.8])
     row={key:getattr(atlas,key)[j] for key in ('charge_left','charge_right','cdf_left','cdf_right')}
     edges=np.array([0.,.5*radius,radius])
-    one=build_track_first_atlas.row_query(row=row,radius=radius,x=atlas.x_edges,t=atlas.time_over_rho_edges,
-                                          powers=atlas.powers,look=look,u_1_m=-.5*radius,u_2_m=.5*radius,tau_edges_ns=edges)
+    view=build_track_first_atlas.row_view(row,radius,x=atlas.x_edges,t=atlas.time_over_rho_edges,powers=atlas.powers)
+    one=view.query(radius,look,-.5*radius,.5*radius,edges)
     full=atlas.query(radius,look,-.5*radius,.5*radius,edges)
     assert one.charge_pe==pytest.approx(full.charge_pe,rel=1e-12) and full.charge_pe>0
     np.testing.assert_allclose(one.bins_pe,full.bins_pe,rtol=1e-12)

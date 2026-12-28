@@ -144,9 +144,11 @@ The channel `l` needs `k r > l`, and the taper lets `k` pass freely only up to
 `k_max_per_m = 24` (32 gives the same numbers; the build takes 33 s in place of
 13 s). The glass tables have the same limit. `lighthit-laser-table` takes 24 for a
 source with harmonics ([directed flash](directed-flash.md), "Near the laser"). The
-tables of the shower and muon routes are read for the orders >= 2 only: for the
-cone of a muon at 3.4 to 100 m, 12 and 24 /m give the same light to 0.01 % with 32
-harmonics (water of Baikal-GVD, 480 nm). In the last column order 1 has
+tables of the shower and muon routes hold 48 harmonics and take 24 as well. They are
+read for the orders >= 2 only. Against 96 harmonics, for the cone of a muon at 3.4 to
+100 m (water of Baikal-GVD, 480 nm), the light of a long track changes by at most
+0.08 % with 48 harmonics and by 0.34 % with 32; that of a track that ends near the OM,
+by 0.4 % and 1.0 %. In the last column order 1 has
 fallen to about 1e-16 of its value at 3 m (`exp(-0.092 * 297) (3/300)^2`), and the
 round-off of the integral over `k` shows.
 

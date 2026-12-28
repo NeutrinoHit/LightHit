@@ -126,9 +126,10 @@ from typing import NamedTuple
 import numpy as np
 
 from lighthit._atomic import publish, report_line, savez
-from build_track_ge2_atlas import load_optics
+from build_track_ge2_atlas import EVALUATOR_OPTICS, MAX_ACCEPTANCE_DEGREE, load_optics
 from lighthit import TransportKernel, _receiver_acceptance_moments, _receiver_first_lookup
 from lighthit.band_fold import zero_frequency
+from lighthit.compact import digest as sha256_of_file
 from lighthit.muon import _preview_positivity, _surface_preview, _surface_preview_mc
 from lighthit.muon.preview import check_atlas_optics
 from lighthit.muon._preview_positivity import certified_moments, observer_bernstein_map
@@ -141,9 +142,6 @@ from lighthit._phase_function_numba import PhaseTable
 from lighthit.phase_functions import HenyeyGreenstein, phase_from_options, phase_record, same_phase_function
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_first_spectral import SpectralFirstEntry
-
-#: Highest degree of the acceptance a cubic contraction represents.
-ACCEPTANCE_DEGREE = 3
 
 #: Gauss-Legendre nodes per azimuthal panel of ``cone_first_moments``.
 #: Like the settings below it acts on the selection of OMs only
@@ -176,9 +174,6 @@ COMPILE_GE2_RHO_M = 10.
 PARENT_PHYSICS_KEYS = ('model', 'template', 'q1_manifest', 'q1_charge_files', 'ge2_optics', 'phi_panel',
                        'spatial_gauss_order')
 
-#: Keys of the optical contract that ``cone_point_evaluator`` takes by name.
-EVALUATOR_OPTICS_KEYS = ('alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency')
-
 #: Relative tolerance of the match of the Q1 optics with the model. Both
 #: arrays come from the same ``spectral_tables`` computation, so they agree
 #: up to the float64 round-off of the stored values, 2e-16 per operation.
@@ -202,10 +197,10 @@ def acceptance_power_polynomial(alpha: np.ndarray) -> np.ndarray:
     >>> acceptance_power_polynomial(4 * np.pi * np.array([1.0, 0.5 / 3])).round(12).tolist()
     [1.0, 0.5, 0.0, 0.0]
     """
-    if len(alpha) > ACCEPTANCE_DEGREE + 1:
+    if len(alpha) > MAX_ACCEPTANCE_DEGREE + 1:
         raise ValueError('the cubic moments support an acceptance of degree <= 3')
     polynomial = np.polynomial.legendre.leg2poly((2 * np.arange(len(alpha)) + 1) * alpha / (4 * np.pi))
-    return np.pad(polynomial, (0, ACCEPTANCE_DEGREE + 1 - len(polynomial)))
+    return np.pad(polynomial, (0, MAX_ACCEPTANCE_DEGREE + 1 - len(polynomial)))
 
 
 def orientation_design(looks: np.ndarray, polynomial: np.ndarray) -> np.ndarray:
@@ -315,7 +310,7 @@ def rank_check_looks() -> np.ndarray:
     >>> rank_check_looks().shape
     (32, 3)
     """
-    count = 2 * (ACCEPTANCE_DEGREE + 1) ** 2
+    count = 2 * (MAX_ACCEPTANCE_DEGREE + 1) ** 2
     k = np.arange(count) + 0.5
     z = 1.0 - 2.0 * k / count
     phi = np.pi * (1.0 + 5.0 ** 0.5) * k
@@ -467,11 +462,6 @@ def cell_seed(reference_seed: int, i_rho: int, i_beta: int, i_z: int) -> int:
     return int(hashlib.sha256(f'{reference_seed}/{i_rho}/{i_beta}/{i_z}'.encode()).hexdigest()[:8], 16)
 
 
-def sha256_of_file(path) -> str:
-    """SHA256 of the content of a file, as hexadecimal digits."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
 def reference_proposal_of(tables: dict) -> float:
     r"""Continuation probability of the positive reference: :math:`\max(1/2, \varpi_{max})`.
 
@@ -503,14 +493,13 @@ def bank_optics(metadata: dict) -> dict:
 
     Examples
     --------
-    >>> contract = dict(alpha=1, wavelength_nm=2, wavelength_weight_nm=3, phase_index=4, efficiency=5, other=6)
+    >>> contract = dict(alpha=1, wavelength_nm=2, wavelength_weight_nm=3, phase_index=4, efficiency=5,
+    ...                 effective_area_m2=6, other=7)
     >>> optics = bank_optics(contract)
     >>> sorted(optics), optics['effective_area_m2']
     (['alpha', 'effective_area_m2', 'efficiency', 'phase_index', 'wavelength_nm', 'wavelength_weight_nm'], 1.0)
     """
-    optics = {key: metadata[key] for key in EVALUATOR_OPTICS_KEYS}
-    optics['effective_area_m2'] = 1.
-    return optics
+    return {**{key: metadata[key] for key in EVALUATOR_OPTICS}, 'effective_area_m2': 1.}
 
 
 @dataclass(frozen=True)
@@ -955,7 +944,8 @@ def load_parent(args: argparse.Namespace, identity: dict) -> PositiveFluenceAtla
 def load_inputs(args: argparse.Namespace) -> PreviewBuild:
     """Open the optics, the Q1 tables and the grid, and set up the quadrature (step 1)."""
     optics = load_optics(args.pack, args.cache, args.model, frequency_nodes=1)
-    kernel, metadata = optics.kernel, optics.metadata
+    kernel = optics.kernel
+    metadata = optics.metadata
     template = PositiveFluenceAtlas.load(args.template)
     check_atlas_optics(template, kernel, selection_only=True)
     spectral = SpectralFirstEntry.load(args.first_entry_tables / 'q1-bands')

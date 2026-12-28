@@ -583,8 +583,23 @@ def store_snapshot(path: Path, state: SegmentState, response: np.ndarray) -> Non
     savez(path, response=response, state=json.dumps(asdict(state)))
 
 
+@dataclass(frozen=True)
+class Snapshots:
+    """Wavelength-resolved charges of a list of states (step 1).
+
+    Attributes
+    ----------
+    states : list of SegmentState
+        The S states.
+    responses : (S, N, B) array
+        :math:`R_{ib}`: states by looks by wavelength nodes, pe per nm.
+    """
+    states: list[SegmentState]
+    responses: np.ndarray
+
+
 def snapshots(kernel: TransportKernel, reference: WavelengthQuadrature, states: list[SegmentState],
-              looks: np.ndarray, directory: Path) -> np.ndarray:
+              looks: np.ndarray, directory: Path) -> Snapshots:
     """Wavelength-resolved charges of all states, one resumable file per state (step 1).
 
     Parameters
@@ -602,8 +617,7 @@ def snapshots(kernel: TransportKernel, reference: WavelengthQuadrature, states: 
 
     Returns
     -------
-    (S, N, B) array
-        States by looks by wavelength nodes.
+    Snapshots
     """
     directory.mkdir(parents=True, exist_ok=True)
     _, fingerprint = track_first_optical_contract(kernel)
@@ -615,14 +629,15 @@ def snapshots(kernel: TransportKernel, reference: WavelengthQuadrature, states: 
         path = directory / f'{index:03d}.npz'
         response = load_snapshot(path, state)
         if response is None:
-            wall_start, cpu_start = perf_counter(), process_time()
+            wall_start = perf_counter()
+            cpu_start = process_time()
             response = spectral_response(kernel, reference=reference, state=state, looks=looks)
             store_snapshot(path, state, response)
             report_line('SNAPSHOT', json.dumps(dict(
                 index=index, total=len(states), **asdict(state),
                 cpu_s=process_time() - cpu_start, wall_s=perf_counter() - wall_start)))
         values.append(response)
-    return np.array(values)
+    return Snapshots(states=states, responses=np.array(values))
 
 
 def normalised_features(training: np.ndarray, reference: WavelengthQuadrature) -> np.ndarray:
@@ -676,6 +691,27 @@ def relative_error(predicted: np.ndarray, expected: np.ndarray) -> np.ndarray:
 
 
 @dataclass(frozen=True)
+class RuleInputs:
+    """The optics that every rule is fitted for and pinned to (step 0).
+
+    Attributes
+    ----------
+    kernel : lighthit.TransportKernel
+        One-OM kernel on the reference rule.
+    reference : WavelengthQuadrature
+        Reference rule, B nodes.
+    optical_contract : dict
+        Water, OM and glass, of ``track_first_optical_contract``.
+    fingerprint : str
+        SHA256 of the contract.
+    """
+    kernel: TransportKernel
+    reference: WavelengthQuadrature
+    optical_contract: dict
+    fingerprint: str
+
+
+@dataclass(frozen=True)
 class RankCheck:
     """The held-out charge errors of the rule of one rank (step 4).
 
@@ -704,65 +740,57 @@ class RankCheck:
     metadata: dict
 
 
-def rule_metadata(optical_contract: dict, fingerprint: str) -> dict:
+def rule_metadata(inputs: RuleInputs) -> dict:
     """The metadata stored with every fitted rule: what it was trained on and for."""
     return dict(
-        optics_fingerprint=fingerprint, optical_contract=optical_contract, beta_min=min(TRAIN_GRID.betas),
+        optics_fingerprint=inputs.fingerprint, optical_contract=inputs.optical_contract, beta_min=min(TRAIN_GRID.betas),
         training_source='synthetic unit uniform segments only; no G4 inputs',
         target='stationary first-scattering charge',
         training_radii_m=list(TRAIN_GRID.radii_m), validated_radii_m=list(HOLDOUT_GRID.radii_m))
 
 
-def fit_rule(rank: int, *, kernel: TransportKernel, reference: WavelengthQuadrature, features: np.ndarray,
-             optical_contract: dict, fingerprint: str) -> ResponseCubature:
+def fit_rule(rank: int, *, inputs: RuleInputs, features: np.ndarray) -> ResponseCubature:
     """Fit the positive rule of one rank to the training spectra and pin it to the optics (step 3).
 
     Parameters
     ----------
     rank : int
         Number of modes.
-    kernel : lighthit.TransportKernel
-        Kernel whose optics the rule is pinned to.
-    reference : WavelengthQuadrature
-        Reference rule.
+    inputs : RuleInputs
+        Kernel, reference rule and optical contract.
     features : (S N, B) array
         Normalised training spectra.
-    optical_contract, fingerprint
-        Of ``track_first_optical_contract``.
 
     Returns
     -------
     ResponseCubature
     """
-    model = fit_response_cubature(reference, features, rank,
-                                  metadata=rule_metadata(optical_contract, fingerprint))
-    model.validate_optics(kernel)
+    model = fit_response_cubature(inputs.reference, features, rank, metadata=rule_metadata(inputs))
+    model.validate_optics(inputs.kernel)
     return model
 
 
-def holdout_check(model: ResponseCubature, *, reference: WavelengthQuadrature, holdout: np.ndarray,
-                  holdout_states: list[SegmentState], rank: int) -> RankCheck:
+def holdout_check(rank: int, model: ResponseCubature, *, reference: WavelengthQuadrature,
+                  holdout: Snapshots) -> RankCheck:
     """Compare the charges of the rule with those of the reference rule on the held-out snapshots (step 4).
 
     Parameters
     ----------
+    rank : int
+        Rank of the rule.
     model : ResponseCubature
         The fitted rule.
     reference : WavelengthQuadrature
         Reference rule.
-    holdout : (S', N, B) array
+    holdout : Snapshots
         Held-out snapshots.
-    holdout_states : list of SegmentState
-        Their states.
-    rank : int
-        Rank of the rule.
 
     Returns
     -------
     RankCheck
     """
-    expected = holdout @ reference.weight_nm
-    predicted = evaluate_cubature(model, holdout)
+    expected = holdout.responses @ reference.weight_nm
+    predicted = evaluate_cubature(model, holdout.responses)
     error = relative_error(predicted, expected)
     # error: (states, looks)
     worst_state_index = int(error.max(axis=1).argmax())
@@ -770,7 +798,7 @@ def holdout_check(model: ResponseCubature, *, reference: WavelengthQuadrature, h
         rank=rank, nodes=len(model.selected_indices), max_relative_charge_error=float(error.max()),
         p95_relative_charge_error=float(np.quantile(error, .95)),
         max_absolute_charge_error=float(abs(predicted - expected).max()),
-        worst_state=holdout_states[worst_state_index], metadata=model.metadata)
+        worst_state=holdout.states[worst_state_index], metadata=model.metadata)
 
 
 def save_rule(model: ResponseCubature, reference: WavelengthQuadrature, path: Path) -> None:
@@ -796,40 +824,34 @@ class FittedRank:
     check: RankCheck
 
 
-def fit_rank(rank: int, *, kernel: TransportKernel, reference: WavelengthQuadrature, features: np.ndarray,
-             holdout: np.ndarray, holdout_states: list[SegmentState], optical_contract: dict, fingerprint: str,
-             output: Path) -> FittedRank:
-    """Fit the rule of one rank, check it on the held-out charges and save it (steps 3 and 4).
+def fit_all_ranks(inputs: RuleInputs, *, features: np.ndarray, holdout: Snapshots,
+                  output: Path) -> list[FittedRank]:
+    """Fit, check on the held-out charges and save the rule of every rank of ``RANKS`` (steps 3 and 4).
 
     Parameters
     ----------
-    rank : int
-        Number of modes.
-    kernel : lighthit.TransportKernel
-        Kernel whose optics the rule is pinned to.
-    reference : WavelengthQuadrature
-        Reference rule.
+    inputs : RuleInputs
+        Kernel, reference rule and optical contract.
     features : (S N, B) array
         Normalised training spectra.
-    holdout : (S', N, B) array
+    holdout : Snapshots
         Held-out snapshots.
-    holdout_states : list of SegmentState
-        Their states.
-    optical_contract, fingerprint
-        Of ``track_first_optical_contract``.
     output : Path
         Directory of ``basis-rank<rank>.npz``.
 
     Returns
     -------
-    FittedRank
+    list of FittedRank
+        In the order of ``RANKS``; one line of the log per rank.
     """
-    model = fit_rule(rank, kernel=kernel, reference=reference, features=features,
-                     optical_contract=optical_contract, fingerprint=fingerprint)
-    check = holdout_check(model, reference=reference, holdout=holdout, holdout_states=holdout_states,
-                          rank=rank)
-    save_rule(model, reference, output / f'basis-rank{rank}.npz')
-    return FittedRank(model=model, check=check)
+    fitted = []
+    for rank in RANKS:
+        model = fit_rule(rank, inputs=inputs, features=features)
+        check = holdout_check(rank, model, reference=inputs.reference, holdout=holdout)
+        save_rule(model, inputs.reference, output / f'basis-rank{rank}.npz')
+        fitted.append(FittedRank(model=model, check=check))
+        report_line('BASIS', json.dumps(asdict(check)))
+    return fitted
 
 
 def select_candidate(checks: list[RankCheck]) -> int:
@@ -1012,8 +1034,7 @@ def compile_kernels(kernel: TransportKernel) -> None:
                                  source_for(kernel, rho_m=COMPILE_RHO_M, beta=1., cut='root'))
 
 
-def write_report(output: Path, *, fingerprint: str, reference: WavelengthQuadrature,
-                 training_states: list[SegmentState], holdout_states: list[SegmentState],
+def write_report(output: Path, *, inputs: RuleInputs, training: Snapshots, holdout: Snapshots,
                  checks: list[RankCheck], selected: int, waveform_checks: list[WaveformCheck]) -> None:
     """Write ``report.json`` (step 6): states, looks, the summaries of the ranks and the waveform checks.
 
@@ -1022,9 +1043,9 @@ def write_report(output: Path, *, fingerprint: str, reference: WavelengthQuadrat
     """
     passed = checks[selected].max_relative_charge_error <= CHARGE_TOLERANCE
     write_json(output / 'report.json', dict(
-        optics_fingerprint=fingerprint, reference_nodes=len(reference.weight_nm),
-        training_states=[asdict(state) for state in training_states],
-        heldout_states=[asdict(state) for state in holdout_states],
+        optics_fingerprint=inputs.fingerprint, reference_nodes=len(inputs.reference.weight_nm),
+        training_states=[asdict(state) for state in training.states],
+        heldout_states=[asdict(state) for state in holdout.states],
         training_looks=TRAIN_LOOKS.tolist(), heldout_looks=TEST_LOOKS.tolist(),
         models=[asdict(check) for check in checks],
         selected_rank=checks[selected].rank, charge_holdout_pass=passed,
@@ -1051,21 +1072,6 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
-def fit_all_ranks(*, kernel: TransportKernel, reference: WavelengthQuadrature, features: np.ndarray,
-                  holdout: np.ndarray, holdout_states: list[SegmentState], optical_contract: dict,
-                  fingerprint: str, output: Path) -> list[FittedRank]:
-    """The rule and the held-out check of every rank of ``RANKS``, logged one line per rank (steps 3 and 4)."""
-    fitted = []
-    for rank in RANKS:
-        item = fit_rank(
-            rank, kernel=kernel, reference=reference, features=features, holdout=holdout,
-            holdout_states=holdout_states, optical_contract=optical_contract, fingerprint=fingerprint,
-            output=output)
-        fitted.append(item)
-        report_line('BASIS', json.dumps(asdict(item.check)))
-    return fitted
-
-
 def waveform_checks(kernel: TransportKernel, *, reference: WavelengthQuadrature, candidate: ResponseCubature,
                     output: Path) -> list[WaveformCheck]:
     """The time-bin check of the candidate for every state of ``WAVEFORM_STATES``, logged (step 5)."""
@@ -1085,31 +1091,26 @@ def main() -> None:
     reference = primary_spectral_quadrature(kernel.medium, kernel.detector, order=SPECTRAL_ORDER)
     optical_contract, fingerprint = track_first_optical_contract(kernel)
     kernel.wavelength = reference
+    inputs = RuleInputs(kernel=kernel, reference=reference, optical_contract=optical_contract,
+                        fingerprint=fingerprint)
     compile_kernels(kernel)
     # 1. snapshots of the training and of the held-out states
-    training_states = TRAIN_GRID.states()
-    holdout_states = HOLDOUT_GRID.states()
-    training = snapshots(kernel, reference=reference, states=training_states, looks=TRAIN_LOOKS,
+    training = snapshots(kernel, reference=reference, states=TRAIN_GRID.states(), looks=TRAIN_LOOKS,
                          directory=args.output / 'train')
-    holdout = snapshots(kernel, reference=reference, states=holdout_states, looks=TEST_LOOKS,
+    holdout = snapshots(kernel, reference=reference, states=HOLDOUT_GRID.states(), looks=TEST_LOOKS,
                         directory=args.output / 'holdout')
     # 2. spectra at unit charge
-    features = normalised_features(training, reference)
-    # 3. one rule per rank, with its check on the held-out charges (step 4)
-    fitted = fit_all_ranks(
-        kernel=kernel, reference=reference, features=features, holdout=holdout,
-        holdout_states=holdout_states, optical_contract=optical_contract, fingerprint=fingerprint,
-        output=args.output)
+    features = normalised_features(training.responses, reference)
+    # 3. and 4. one rule per rank with its check on the held-out charges, and the candidate
+    fitted = fit_all_ranks(inputs, features=features, holdout=holdout, output=args.output)
     checks = [item.check for item in fitted]
-    # 4. the candidate
     selected = select_candidate(checks)
     # 5. time bins with the candidate
     waveforms = waveform_checks(kernel, reference=reference, candidate=fitted[selected].model,
                                 output=args.output)
     # 6. report
-    write_report(args.output, fingerprint=fingerprint, reference=reference, training_states=training_states,
-                 holdout_states=holdout_states, checks=checks, selected=selected,
-                 waveform_checks=waveforms)
+    write_report(args.output, inputs=inputs, training=training, holdout=holdout, checks=checks,
+                 selected=selected, waveform_checks=waveforms)
 
 
 if __name__ == '__main__':

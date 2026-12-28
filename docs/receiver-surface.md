@@ -30,8 +30,8 @@ free-space tail; a distant radial PN solution is not substituted for that
 tail. Collision-series stopping criteria control numerical remainder, without
 imposing a maximum physical scattering order.
 
-`experiments/receiver_surface.py` prepares geometric Q1 data, spectral CDFs
-and the directional bank. `experiments/prepare_receiver_route.py` checks the
+`tools/tables/receiver_surface.py` prepares geometric Q1 data, spectral CDFs
+and the directional bank. `tools/tables/prepare_receiver_route.py` checks the
 completed bank and forms a shower pack with the existing band nodes, including
 the exact compact zero-frequency companion used for charge-only screening. Primary
 muon track rows and beta corrections must also be rebuilt for the surface
@@ -62,7 +62,7 @@ can produce a negative density even when event-level integrated sources are
 accurate. Check angular convergence during preparation; increasing that
 reference degree does not increase the event source degree or the cost of a
 preview lookup. A stationary reference pack can be built with
-`experiments/prepare_receiver_route.py --stationary-only`; it is separate
+`tools/tables/prepare_receiver_route.py --stationary-only`; it is separate
 from the full-frequency event pack.
 
 The preview builder checks the cubic response over every OM orientation by

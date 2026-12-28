@@ -101,7 +101,7 @@ Method
    * 3d. the answer of the anchors (:meth:`FirstTimeBetaAtlas.query_many`);
    * 3e. what is left for the direct integral (:func:`leftover_intervals`).
 
-The builder (``experiments/validate_receiver_time_beta.py``) checks
+The builder (``tools/tables/validate_receiver_time_beta.py``) checks
 :math:`\beta` between the anchors against direct order-1 integrals: for the
 data bundle the largest scaled charge or bin error is 0.726 % against 1 %
 (``first-time-beta.json``, ``docs/build-receiver-bundle.md``). Docs:

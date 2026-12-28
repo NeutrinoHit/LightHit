@@ -59,13 +59,14 @@ from tempfile import TemporaryDirectory
 import argparse
 import copy
 import json
-import os
 import shutil
 import sys
 
-from lighthit._atomic import report_line
-from build_receiver_bundle import (RECIPE, atomic_json, build_lock, check, digest, inventory, publish,
+from lighthit._atomic import report_line, write_json
+from build_receiver_bundle import (RECIPE, build_lock, check, inventory, publish, time_atlas_name,
                                    verify_inventory)
+from build_track_first_atlas import link_or_copy
+from lighthit.compact import digest
 from lighthit.muon import MuonData
 from lighthit.receiver_data import encode_settings
 from lighthit.shower import ShowerData
@@ -82,21 +83,6 @@ MUON_FAST_INPUTS = (
     ('preview_proposal_atlas', 'preview-proposal.npz'),
     ('primary_first_cubature', 'surface-rule.npz'),
 )
-
-
-def time_atlas_name(beta: float) -> str:
-    """Directory of the time atlas of one anchor: ``time-beta`` and the digits of beta without the point.
-
-    A whole beta is written without its fractional part, so the names are
-    the ones ``build_receiver_bundle`` gives the time atlases
-    (``time-beta1``, ``time-beta0999``).
-
-    Examples
-    --------
-    >>> time_atlas_name(0.999), time_atlas_name(1.0), time_atlas_name(0.99999)
-    ('time-beta0999', 'time-beta1', 'time-beta099999')
-    """
-    return 'time-beta' + str(beta).removesuffix('.0').replace('.', '')
 
 
 class Export:
@@ -272,7 +258,7 @@ class Export:
         if any(item.name != '.export' for item in self.output.iterdir()):
             raise FileExistsError('export output must be new or have a matching progress record')
         state = dict(identity=identity, copied={})
-        atomic_json(state_path, state)
+        write_json(state_path, state)
         return state
 
     @staticmethod
@@ -280,13 +266,8 @@ class Export:
         """Copy or link one file and compare its size and SHA256 with the source; returns both."""
         with TemporaryDirectory(prefix='export-', dir=destination.parent) as directory:
             temporary = Path(directory) / 'data'
-            if hardlink:
-                try:
-                    os.link(source, temporary)
-                except OSError:
-                    shutil.copyfile(source, temporary)
-            else:
-                shutil.copyfile(source, temporary)
+            place = link_or_copy if hardlink else shutil.copyfile
+            place(source, temporary)
             info = dict(size=source.stat().st_size, sha256=digest(source))
             if temporary.stat().st_size != info['size'] or digest(temporary) != info['sha256']:
                 raise ValueError('export copy checksum differs')
@@ -320,16 +301,17 @@ class Export:
                     continue
                 info = self._copy_verified(source, destination, hardlink=hardlink)
                 state['copied'][name] = info
-                atomic_json(state_path, state)
+                write_json(state_path, state)
                 report_line('COPIED', name, info['size'])
             # 3. write the manifests with the paths of the bundle
             for name, value in self.documents.items():
-                atomic_json(root / name, value)
+                write_json(root / name, value)
             # 4. load the routes, then publish the manifests and the inventory
             publish(root)
-            atomic_json(root / 'bundle.json', dict(
+            write_json(root / 'bundle.json', dict(
                 schema=RECIPE, complete=True, identity=provenance,
-                validation_scope='byte-preserving export and runtime component loading; event check recorded separately',
+                validation_scope='byte-preserving export and runtime component loading; '
+                                 'event check recorded separately',
                 files=inventory(root, [root / 'model', root / 'tables'])))
             # 5. verify the published bundle
             check(root, quick=True)

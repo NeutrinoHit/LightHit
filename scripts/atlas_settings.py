@@ -66,8 +66,7 @@ def first(tables: Path, radii: list[float], workers: int) -> None:
     for radius in radii:
         seen.clear()
         began = perf_counter()
-        first_builder.build_row(kernel, radius=radius, x=x, t=t, beta=1.0,
-                                speed_m_per_ns=C_VACUUM_M_PER_NS, workers=workers)
+        first_builder.build_row(kernel, radius=radius, x=x, t=t, beta=1.0, workers=workers)
         negative, excess, dark = 0.0, -np.inf, 0.0
         for charge, bins in seen:
             lit = charge > 0
