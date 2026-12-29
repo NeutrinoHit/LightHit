@@ -247,6 +247,17 @@ def _copy_viewers(app, exception):
             shutil.copy2(page, target / page.name)
 
 
+def _open_notebook_cache(app):
+    """Make the cache of the notebooks before the parallel readers start.
+
+    In a build from an empty folder every reader would make it, and all but the
+    first would stop with FileExistsError.
+    """
+    from jupyter_cache import get_cache
+
+    get_cache(nb_execution_cache_path).db
+
+
 def setup(app):
     app.add_directive("viewer", Viewer)
     app.connect("build-finished", _copy_viewers)
@@ -254,4 +265,5 @@ def setup(app):
     app.connect("build-finished", _write_root_redirect)
     app.connect("source-read", _check_book_words)
     app.connect("builder-inited", _write_api_pages)
+    app.connect("builder-inited", _open_notebook_cache)
     app.connect("autodoc-process-docstring", _headings_to_rubrics, priority=600)

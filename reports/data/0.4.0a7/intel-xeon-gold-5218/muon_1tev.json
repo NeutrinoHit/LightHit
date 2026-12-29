@@ -1,0 +1,132 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "muon_1tev",
+ "title": "How much light does a muon of 1 TeV leave along its track?",
+ "text": "The muon starts below the lowest OMs and passes 14 m from the centre. On its way it\nknocks out electrons and photons, and their light belongs to the event.",
+ "source": "\"\"\"How much light does a muon of 1 TeV leave along its track?\n\nThe muon starts below the lowest OMs and passes 14 m from the centre. On its way it\nknocks out electrons and photons, and their light belongs to the event.\n\"\"\"\n\n\ndef check(report):\n    event = report.event(\"muon\", vertex_m=[-72.2, 58.1, -270.4], direction=[0.30, -0.20, 0.93])\n    source = report.detector.components(event)\n    response = report.time(\"response\", lambda: report.detector.response(event), repeats=1)\n    report.light(response, source=source, title=\"Muon, 1 TeV\")\n    report.table(\"Parts of the event\", [\"part\", \"light elements\"], [[part.label, len(part.source)] for part in source])\n",
+ "status": "measured",
+ "message": "",
+ "version": "0.4.0a7",
+ "date": "2026-12-29 14:27 UTC",
+ "commit": "7c578d2a19540c14d90570fc28b1182f6f1b915c",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 2.1,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "c8411aaf735090f5c87cf1516d4c2a82dc57213916a34ba7666670e84fbc1b60",
+  "laser-data.json": "d617dc036bd432b821e61f31806a0a65c303f31b506c046ed2f5c04f89fbf1e0",
+  "muon.npz": "89e58aa70d06717b9db10fde651a2c0b8ba5787d5b1af2cf74821309d8d289f0"
+ },
+ "seconds": 89.30791341420263,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 42.30559874876215,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "active OMs",
+   "value": 110.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response",
+   "first_s": 47.1176411609631,
+   "threads": 30,
+   "repeats": 1,
+   "again_s": 39.97322252416052,
+   "spread_s": 0.0
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Muon, 1 TeV",
+   "page": "viewers/muon_1tev--muon-1-tev.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     28.141429124243366,
+     66.51939685658454
+    ],
+    [
+     "scattered once",
+     10.814661601695088,
+     25.563192394272676
+    ],
+    [
+     "scattered twice or more",
+     3.3495080228237173,
+     7.917410749142799
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "muon_1tev--arrival-times.png",
+   "dark": "muon_1tev--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "muon_1tev--charge-of-every-om.png",
+   "dark": "muon_1tev--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  },
+  {
+   "kind": "table",
+   "title": "Parts of the event",
+   "columns": [
+    "part",
+    "light elements"
+   ],
+   "rows": [
+    [
+     "muon 1",
+     226674.0
+    ]
+   ]
+  }
+ ],
+ "files": {
+  "viewers/muon_1tev--muon-1-tev.html": "bc7aba0d7140c81e4d55538998e4388c14da1c62cc74eb4d9027bef678e4cd2a",
+  "muon_1tev--arrival-times.dark.png": "5a7c67ef0a2c5f4a30e246b897cbca1ab0157104cff3aec5d1cf57f221dd5e97",
+  "muon_1tev--arrival-times.png": "3fda3a14be8d5a4341e04c62c6e73e164653b015e71b5da1d3ed02e5834b0613",
+  "muon_1tev--charge-of-every-om.dark.png": "553a2c1707a5de4cf8691a4b3f0e77a3a34046743beee1528f7233355a8772f7",
+  "muon_1tev--charge-of-every-om.png": "b133d956d1ca8f51df46dd08c456fc171a84c73bc73162f7f0a09f984e682445"
+ }
+}

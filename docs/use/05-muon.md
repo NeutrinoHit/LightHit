@@ -36,8 +36,8 @@ print(direct.charge_pe.sum(), response.charge_pe.sum(), response.active.sum())
 
 The array receives {{ "%.1f" % ch05.direct_pe }} pe directly and {{ "%.1f" % ch05.total_pe }} pe in all;
 {{ ch05.active }} OMs are active. The direct light alone takes
-0.6 s, the whole calculation 27 s on a MacBook Pro M4 Pro
-with 14 threads, after a first call that compiles the routines.
+1.0 s, the whole calculation 79 s on 30 threads of an Intel Xeon Gold 5218
+(LightHit 0.4.0a7), after a first call that compiles the routines.
 
 The time grows with the number of OMs close to the track. To look at a few of
 them, calculate only those:

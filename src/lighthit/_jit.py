@@ -47,6 +47,8 @@ from numba.core.caching import CacheImpl, _CacheLocator
 __all__ = ["PACKAGE_DIR", "PackageLocator", "imported_files", "njit", "prange", "source_digest", "source_files"]
 
 #: Directory of the package.
+#:
+#: :meta hide-value:
 PACKAGE_DIR = Path(__file__).resolve().parent
 
 #: An import statement: the dots and the module, then the names, in brackets or up to the end of the line.

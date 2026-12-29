@@ -70,7 +70,7 @@ against finer pencils (`scripts/route_speed/order1_settings.py`). They keep the
 order 1 of electrons of 10 MeV to 1 GeV within 0.1 %. Pencils four times coarser
 (0.5 m, 32 pixels, 96 azimuths) miss it by up to 5 %, and by 14 % at one OM of an
 electron of 1 TeV. The shower and muon routes take cells of 0.25 m, which keep
-that electron within 0.34 %; {doc}`/docs/prompt` has the table.
+that electron within 0.34 %; [prompt.md](https://github.com/NeutrinoHit/LightHit/blob/main/docs/prompt.md) has the table.
 
 Those routes also put all wavelengths on one Cherenkov cone. It opens at the mean
 index of the light left after 40 m of water, because an OM sees the light that the
