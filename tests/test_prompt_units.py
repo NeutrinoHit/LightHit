@@ -1,4 +1,5 @@
 """Order 1 of a spectral cone: units of one frozen cone each, the screen of the OMs and its check."""
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -11,13 +12,27 @@ from lighthit.receiver_segment import FULL_LEVEL
 from test_prompt import config, detector, spectral_medium
 
 pytest.importorskip("numba")
-from lighthit.prompt_units import band_units  # noqa: E402
+from lighthit.prompt_units import SHARED_CONE_PATH_M, band_units, shared_cone_index  # noqa: E402
+
+
+def test_shared_cone_opens_at_the_mean_index_of_the_light_that_the_water_let_through():
+    # n_bar = sum_b s0_b exp(-mua_b L) n_b / sum_b s0_b exp(-mua_b L), summed here node by node
+    tables = dict(phase_index=np.array([1.35, 1.34, 1.33]), s0w=np.array([3., 2., 1.]), mua=np.array([.08, .04, .05]))
+    arriving = [s0 * math.exp(-mua * SHARED_CONE_PATH_M) for s0, mua in zip(tables["s0w"], tables["mua"])]
+    expected = sum(light * n for light, n in zip(arriving, tables["phase_index"])) / sum(arriving)
+    assert shared_cone_index(tables) == pytest.approx(expected, rel=1e-14)
+    # a node behind opaque water does not count: the index of the only clear one is left
+    tables["mua"] = np.array([1e3, .04, 1e3])
+    assert shared_cone_index(tables) == pytest.approx(1.34, rel=1e-15)
+    # an absorption common to all nodes changes no index, even where all the light is gone
+    tables["mua"] = np.full(3, 1e3)
+    assert shared_cone_index(tables) == pytest.approx((3 * 1.35 + 2 * 1.34 + 1 * 1.33) / 6, rel=1e-15)
 
 
 def test_fused_unit_takes_the_elements_above_threshold_everywhere_at_the_mean_index():
-    # n_bar = sum_b s0_b n_b / sum_b s0_b; every band keeps a unit of its other elements
+    # equal absorption: n_bar = sum_b s0_b n_b / sum_b s0_b; every band keeps a unit of its other elements
     tables = dict(wavelength_nm=np.array([400., 500., 600.]), phase_index=np.array([1.35, 1.34, 1.33]),
-                  s0w=np.array([3., 2., 1.]))
+                  s0w=np.array([3., 2., 1.]), mua=np.full(3, .05))
     valid = [np.array([True, True, True]), np.array([True, True, False]), np.array([True, False, False])]
     units = band_units(tables, valid, fuse=True)
     assert units[0].fused and units[0].bands == [0, 1, 2]

@@ -117,7 +117,8 @@ a supplied one that differs from it by whole bins.
    * order 1: the exact single-scattering integral (full HG, extinction on both
      legs, group velocity, acceptance at the true arrival direction) evaluated
      by grouped pencils; steps above threshold in every band form one fused
-     unit with a frozen cone at the light-weighted mean phase index, the rest
+     unit with a frozen cone at the mean phase index of the light left after
+     40 m of water (`prompt.md`, "One cone for all bands"), the rest
      stay per band. A separate coarse charge pass selects OMs for the detailed
      calculation, with predicted order >=2 charge added to the selection.
      Coarse angular pixels are refined locally near a receiver direction;

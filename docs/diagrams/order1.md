@@ -1604,6 +1604,7 @@ flowchart LR
     prompt_units_Order1Totals_add_screen[Order1Totals.add_screen]
     prompt_units_Order1Totals_begin_fine_pass[Order1Totals.begin_fine_pass]
     prompt_units_Order1Totals_add_unit[Order1Totals.add_unit]
+    prompt_units_shared_cone_index[shared_cone_index]
     prompt_units_band_units[band_units]
     prompt_units_cone_units[cone_units]
     prompt_units_spectral_units[spectral_units]
@@ -2134,6 +2135,7 @@ flowchart LR
   prompt_units_Order1Totals_add_screen --> prompt_units_add_timings
   prompt_units_Order1Totals_add_unit --> prompt_units_add_numerics
   prompt_units_Order1Totals_add_unit --> prompt_units_add_timings
+  prompt_units_band_units --> prompt_units_shared_cone_index
   prompt_units_cone_units --> prompt_units_spectral_units
   prompt_units_order1_of_cone --> prompt_units_Order1Totals_empty
   prompt_units_order1_of_cone --> prompt_units_cone_units

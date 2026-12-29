@@ -431,8 +431,8 @@ class PromptConfig:
     #: One shared unit for the elements above threshold in every band (step
     #: 5). The elements above threshold at every node form one frozen-cone
     #: unit for all bands, so the grouping differs from that of the bands
-    #: taken one by one; the difference to the segment algorithm is
-    #: measured in ``docs/prompt.md``.
+    #: taken one by one; the difference to a cone per band is measured in
+    #: ``docs/prompt.md``, "One cone for all bands".
     fuse_bands: bool = False
     #: ``pixel_face`` of the fused unit (measured with ``pixel_face``).
     fused_pixel_face: int = 128
@@ -502,7 +502,8 @@ class PromptConfig:
 #: converged pencils on Geant4 electrons of 10 MeV to 1 TeV in Baikal-GVD
 #: (``python scripts/route_speed/order1_settings.py``; ``docs/prompt.md``,
 #: "Settings"), the order 1 of an OM is within 0.34 %, its charge within 0.003
-#: and every time bin within 0.024 of the Poisson error. The cell of 0.125 m of
+#: and every time bin within 0.024 of the Poisson error; the cone that all bands
+#: share adds up to 0.64 % (:data:`lighthit.prompt_units.SHARED_CONE_PATH_M`). The cell of 0.125 m of
 #: the defaults takes 1.3 times the time on a shower of 100 GeV and brings the
 #: bins to 0.01. The width of a pencil group is
 #: integrated to 1e-3, within 0.003 % of 1e-4. Parent pixels stand for their

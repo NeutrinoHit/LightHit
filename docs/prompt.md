@@ -206,7 +206,8 @@ The largest acceptance of the estimate, sampled on
 
 `python scripts/route_speed/order1_settings.py EVENT.npz` (2026-12-26) runs the
 shower route on Geant4 electrons in the Baikal-GVD array with other pencils and
-compares the order 1 with pencils of 0.0625 m, 384 pixels and 768 azimuths. An
+compares the order 1 with pencils of 0.0625 m, 384 pixels and 768 azimuths, all on the
+shared cone of the bands (its own error is in "One cone for all bands" below). An
 electron of 10 MeV to 1 GeV passes 5 m beside an OM. The one of 100 GeV passes at 10 m
 or at 3 m. The one of 1 TeV is an event of the array; its steps are taken in the
 emission cells of the route. Each cell of the table is the largest relative error
@@ -243,6 +244,47 @@ shower and muon routes take `prompt.ROUTE_PENCILS`, the defaults with a cell of
 0.25 m. For a quick look `replace(ShowerConfig().prompt, cell_m=0.5,
 pixel_face=96, ring_nodes=192, fused_pixel_face=96, fused_ring_nodes=192)` saves
 30 % of the time of a 100 GeV shower and keeps an OM within 1 %.
+
+### One cone for all bands
+
+With `fuse_bands` (the shower route, the secondaries of a muon) the elements that
+emit at every wavelength node take one Cherenkov cone for all nodes. It opens at
+the mean index of the light left after `L` = 40 m of water,
+
+    n = sum_b s0_b exp(-mua_b L) n_b / sum_b s0_b exp(-mua_b L),
+
+`prompt_units.shared_cone_index`. An OM sees the light that the water let through;
+the mean over the emitted light (`L` = 0) opens the cone too wide by the light that
+is absorbed on the way.
+
+`python scripts/route_speed/shared_cone.py EVENT.npz` (2026-12-29) compares the order 1
+with a cone at the index of every node, on the Geant4 events of 1 TeV in the
+Baikal-GVD array. "electron, 4 m" is the electron moved until an OM lies at 4 m from
+the centre of its light on the Cherenkov ray. Each cell is the rms / the largest
+relative error of an OM with at least 0.1 pe of order 1, %:
+
+| event | OMs | `L` = 0 | 20 m | **40 m** | shift of an OM at 40 m, Poisson errors |
+|---|---:|---:|---:|---:|---:|
+| electron | 18 | 0.71 / 1.14 | 0.31 / 0.57 | 0.12 / 0.27 | 0.004 |
+| electron, 20 m | 16 | 0.82 / 1.57 | 0.39 / 0.80 | 0.17 / 0.34 | 0.010 |
+| electron, 10 m | 13 | 0.82 / 1.40 | 0.40 / 0.66 | 0.21 / 0.42 | 0.021 |
+| electron, 4 m | 14 | 0.75 / 1.85 | 0.40 / 0.93 | 0.24 / 0.52 | 0.033 |
+| `nu_e` | 18 | 0.63 / 1.14 | 0.29 / 0.67 | 0.15 / 0.42 | 0.003 |
+| `nu_mu` | 14 | 0.48 / 0.76 | 0.19 / 0.30 | 0.08 / 0.17 | 0.002 |
+| `nu_tau` | 18 | 0.57 / 0.99 | 0.26 / 0.48 | 0.12 / 0.22 | 0.001 |
+| muon | 11 | 0.11 / 0.29 | 0.15 / 0.45 | 0.21 / 0.64 | 0.006 |
+
+One path serves every distance. The OMs close to a source want a shorter one: the
+muon passes near its brightest OMs, and there 40 m is worse than the emitted light,
+by 0.005 of the Poisson error of an OM. The summed order 1 moves by at most
+0.4 % with 40 m.
+
+A cone per node takes 5 to 7 times the time of the event for the electron (340-390 s
+against 45-64 s on 8 threads) and 18 times for the muon (914 s against 50 s).
+
+Photons followed one by one from a synthetic shower of 500 m of track, at the OM with
+the most light (37 m away, near the cone): order 1 is 0.27 % below them with an error
+of 0.22 % of the photons; with the mean over the emitted light it was 2.6 % below.
 
 ### Straight tracks
 

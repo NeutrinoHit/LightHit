@@ -61,7 +61,7 @@ Method
    polynomial, the time edges of the kernel; the steps :math:`V_b` that emit
    at every node, their light :math:`C_{0,b}`, and the units: one per band,
    or with ``fuse_bands`` one fused unit of the steps that emit in every
-   band (cone at the :math:`s_{0,b}`-weighted mean index, faces and rings of
+   band (cone at the index of :func:`lighthit.prompt_units.shared_cone_index`, faces and rings of
    ``fused_pixel_face`` and ``fused_ring_nodes`` of the configuration)
    followed by one unit per band of its other steps.
 2. **Part of a packet in a unit** (:func:`packet_part`): the steps

@@ -23,6 +23,8 @@ symbol                     name in the code                     unit
 :math:`s_{0,b}`            ``s0w`` of :func:`lighthit.prompt.   1/nm
                            spectral_tables`: yield of the
                            node, :math:`w_b\eta_b/\lambda_b^2`
+:math:`\mu_{a,b}`          ``mua``, absorption of the node       1/m
+:math:`L`                  :data:`SHARED_CONE_PATH_M`           m
 :math:`\beta`              speed of an element over c           1
 :math:`q_0`                order 0 of an OM                     pe
 :math:`\tilde q_1`         order 1 of the screen                pe
@@ -44,13 +46,14 @@ Method
 5. **Units** (:func:`cone_units`; :func:`band_units`): band :math:`b`
    holds the elements with :math:`\beta n_b > 1`, the cone at :math:`n_b`.
    With ``fuse_bands`` (grouped algorithm, elements) one shared unit holds
-   the elements above threshold in every band, the cone at the
-   :math:`s_0`-weighted mean index
+   the elements above threshold in every band, the cone at the mean index of
+   the light left after :math:`L` of water (:func:`shared_cone_index`)
 
    .. math::
-       \bar n = \frac{\sum_b s_{0,b}\, n_b}{\sum_b s_{0,b}},
+       \bar n = \frac{\sum_b s_{0,b}\, e^{-\mu_{a,b} L}\, n_b}
+                     {\sum_b s_{0,b}\, e^{-\mu_{a,b} L}},
 
-   and every band keeps a unit of its other elements. The weight
+   and every band keeps a unit of its other elements. The yield
    :math:`s_{0,b} = w_b\,\eta_b/\lambda_b^2` is the Frank-Tamm photon yield
    per nm of the node (:math:`1/\lambda^2`) times its quadrature weight
    :math:`w_b` and the OM efficiency :math:`\eta_b`
@@ -103,6 +106,15 @@ if TYPE_CHECKING:
     from .transport import TransportKernel
 
 
+#: Path in water :math:`L` over which the light of the shared cone is absorbed
+#: before its index is averaged, m (:func:`shared_cone_index`). Against a cone per
+#: band on Geant4 events of 1 TeV and an electron at 4 to 20 m from an OM
+#: (``python scripts/route_speed/shared_cone.py``; ``docs/prompt.md``, "One cone
+#: for all bands"), the order 1 of an OM is within 0.64 % (rms 0.08 to 0.24 %) with
+#: 40 m, 0.93 % with 20 m and 1.85 % with the emitted light, 0 m.
+SHARED_CONE_PATH_M = 40.0
+
+
 @dataclass(frozen=True)
 class BandUnit:
     """The plan of a unit: its bands, the mask of its elements and its frozen index (step 5).
@@ -127,17 +139,56 @@ class BandUnit:
     tables: dict
 
 
+def shared_cone_index(tables: dict) -> float:
+    r"""Phase index of the cone that all bands share: the mean over the light left after :math:`L` of water.
+
+    .. math::
+        \bar n = \frac{\sum_b s_{0,b}\, e^{-\mu_{a,b} L}\, n_b}{\sum_b s_{0,b}\, e^{-\mu_{a,b} L}},
+        \qquad L = 40\ \mathrm m .
+
+    The OMs see the light that the water let through, and the water absorbs
+    the ends of the spectrum first. The mean over the emitted light
+    (:math:`L = 0`) counts light that does not arrive. One path serves OMs at every distance; its price is at
+    :data:`SHARED_CONE_PATH_M`.
+
+    Parameters
+    ----------
+    tables : dict
+        :func:`lighthit.prompt.spectral_tables`.
+
+    Returns
+    -------
+    float
+        :math:`\bar n`, between the smallest and the largest :math:`n_b`.
+
+    Example
+    -------
+    Two nodes of equal yield. In water that absorbs both alike the mean is
+    the plain one; a node that keeps a third of its light on the way
+    counts a third:
+
+    >>> tables = dict(phase_index=np.array([1.35, 1.34]), s0w=np.array([1.0, 1.0]), mua=np.array([0.05, 0.05]))
+    >>> round(shared_cone_index(tables), 6)
+    1.345
+    >>> tables["mua"] = np.array([0.05 + np.log(3.0) / SHARED_CONE_PATH_M, 0.05])
+    >>> round(shared_cone_index(tables), 6)
+    1.3425
+    """
+    absorption = np.asarray(tables["mua"], float)
+    # counted from the clearest node, so that the weights never underflow together
+    transmission = np.exp(-(absorption - absorption.min()) * SHARED_CONE_PATH_M)
+    arriving = np.asarray(tables["s0w"], float) * transmission
+    return float(np.sum(arriving * np.asarray(tables["phase_index"], float)) / np.sum(arriving))
+
+
 def band_units(tables: dict, band_valid: list, *, fuse: bool) -> list[BandUnit]:
     r"""Bands computed together and the elements of each (step 5).
 
     Without fusion every band :math:`b` is a unit of its elements, the cone
     at :math:`n_b`. With fusion the first unit holds the elements above
-    threshold in every band, the cone at
-
-    .. math::
-        \bar n = \frac{\sum_b s_{0,b}\, n_b}{\sum_b s_{0,b}},
-
-    and every band keeps a unit of its other elements.
+    threshold in every band, the cone at :math:`\bar n` of
+    :func:`shared_cone_index`, and every band keeps a unit of its other
+    elements.
 
     Parameters
     ----------
@@ -153,19 +204,14 @@ def band_units(tables: dict, band_valid: list, *, fuse: bool) -> list[BandUnit]:
     list of BandUnit
         The shared unit first.
 
-    Notes
-    -----
-    With equal weights :math:`s_{0,b}`, :math:`\bar n` is the plain mean of
-    the :math:`n_b`; a node of a larger weight pulls it towards its index.
-
     Example
     -------
-    Two nodes of equal weight, :math:`n = 1.35, 1.34`, so
+    Two nodes of equal weight in water that absorbs both alike, :math:`n = 1.35, 1.34`, so
     :math:`\bar n = 1.345`; element 0 is above threshold in both, element 1
     in the first only:
 
     >>> tables = dict(wavelength_nm=np.array([400.0, 500.0]), phase_index=np.array([1.35, 1.34]),
-    ...               s0w=np.array([1.0, 1.0]))
+    ...               s0w=np.array([1.0, 1.0]), mua=np.array([0.05, 0.05]))
     >>> units = band_units(tables, [np.array([True, True]), np.array([True, False])], fuse=True)
     >>> [unit.bands for unit in units], units[0].valid.tolist(), round(units[0].cone_index, 3)
     ([[0, 1], [0], [1]], [True, False], 1.345)
@@ -187,9 +233,8 @@ def band_units(tables: dict, band_valid: list, *, fuse: bool) -> list[BandUnit]:
     if not fuse:
         return band_only_units
     above_threshold_everywhere = np.logical_and.reduce(band_valid)
-    s0 = np.asarray(tables["s0w"], float)
     fused_unit = BandUnit(bands=list(range(node_count)), valid=above_threshold_everywhere,
-                          cone_index=float(np.sum(s0 * phase_index) / np.sum(s0)), fused=True, tables=tables)
+                          cone_index=shared_cone_index(tables), fused=True, tables=tables)
     other_units = [replace(unit, valid=unit.valid & ~above_threshold_everywhere) for unit in band_only_units]
     return [fused_unit] + other_units
 

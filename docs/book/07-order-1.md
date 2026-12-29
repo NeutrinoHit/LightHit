@@ -72,6 +72,11 @@ order 1 of electrons of 10 MeV to 1 GeV within 0.1 %. Pencils four times coarser
 electron of 1 TeV. The shower and muon routes take cells of 0.25 m, which keep
 that electron within 0.34 %; {doc}`/docs/prompt` has the table.
 
+Those routes also put all wavelengths on one Cherenkov cone. It opens at the mean
+index of the light left after 40 m of water, because an OM sees the light that the
+water let through. Against a cone for every wavelength the order 1 of an OM moves
+by at most 0.64 % (`scripts/route_speed/shared_cone.py`).
+
 ## Groups of one OM
 
 The tables depend on a pencil through $r$, $\theta$, its clock and the arrival
